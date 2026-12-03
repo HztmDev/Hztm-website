@@ -4,547 +4,188 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>HZTM — Horizon Zetta Teknologi Mandiri</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
   <link rel="stylesheet" href="style.css"/>
 </head>
 <body>
 
-<!-- ══ NAVBAR ══ -->
 <nav>
-  <a class="nav-logo" onclick="showPage('home')">
-    <div class="nav-logo-icon">HZ</div>
-    <div class="nav-brand">HZTM <span>Horizon Zetta Teknologi Mandiri</span></div>
-  </a>
+  <a class="nav-logo" onclick="showPage('home')"><div class="nav-logo-icon">HZ</div><div class="nav-brand">HZTM <span>Horizon Zetta Teknologi Mandiri</span></div></a>
   <div class="nav-links">
     <button class="nav-btn active" onclick="showPage('home')" data-page="home">Home</button>
     <button class="nav-btn" onclick="showPage('marketplace')" data-page="marketplace">Marketplace</button>
+    <button class="nav-btn" onclick="showPage('keranjang')" data-page="keranjang">Keranjang <span class="count" id="cart-count" hidden></span></button>
     <button class="nav-btn" onclick="showPage('bantuan')" data-page="bantuan">Bantuan</button>
     <button class="nav-btn" onclick="showPage('donasi')" data-page="donasi">Donasi</button>
   </div>
-  <div id="nav-user-area">
-    <button class="btn btn-secondary btn-sm" onclick="openModal('modal-login')">Login</button>
+  <div class="nav-right">
+    <button class="bell" id="nav-bell" onclick="openNotifications()" aria-label="Notifikasi" hidden>🔔<span class="count" id="bell-count" hidden></span></button>
+    <div id="nav-user-area"><button class="btn btn-secondary btn-sm" onclick="openModal('modal-login')">Login</button></div>
   </div>
 </nav>
 
-<!-- ══ USER DROPDOWN ══ -->
+<div class="user-dropdown" id="notif-panel"><strong>Notifikasi</strong><div id="notif-list"></div></div>
 <div class="user-dropdown" id="user-dropdown">
-  <div class="ud-info">
-    <img id="ud-photo" src="" alt="" onerror="this.style.display='none'"/>
-    <div>
-      <div class="ud-name" id="ud-name"></div>
-      <div class="ud-email" id="ud-email"></div>
-    </div>
-  </div>
+  <div class="ud-info"><img id="ud-photo" src="" alt="" onerror="this.style.display='none'"/><div><div class="ud-name" id="ud-name"></div><div class="ud-email" id="ud-email"></div></div></div>
   <hr class="ud-divider"/>
-  <button class="ud-btn" onclick="showPage('pesanan'); document.getElementById('user-dropdown').style.display='none';">📦 Pesanan Saya</button>
+  <button class="ud-btn" onclick="showPage('pesanan')">📦 Pesanan Saya</button>
   <button class="ud-btn" onclick="logoutUser()">↩ Logout</button>
   <hr class="ud-divider"/>
   <button class="ud-btn ud-btn-danger" onclick="confirmDeleteAccount()">🗑 Hapus Akun</button>
 </div>
+<div class="notif" id="notif" role="status"></div>
 
-<!-- ══ NOTIFICATION ══ -->
-<div class="notif" id="notif"></div>
+<div class="modal-overlay" id="modal-login"><div class="modal">
+<h3>MASUK KE HZTM</h3><p>Login dengan akun Google untuk memesan produk dan melihat status pesanan.</p><button class="btn btn-primary" onclick="loginGoogle()" >Masuk dengan Google</button><button class="btn btn-secondary" onclick="closeModal('modal-login')" >Batal</button>
+</div></div>
+<div class="modal-overlay" id="modal-setname"><div class="modal">
+<h3>SELAMAT DATANG!</h3><p>Masukkan nama yang akan ditampilkan di HZTM.</p><div class="form-group"><label class="form-label">NAMA LENGKAP</label><input type="text" class="form-input" id="input-displayname" maxlength="60" placeholder="Nama kamu..."/></div>
+<button class="btn btn-primary" onclick="saveDisplayName()" >Simpan &amp; Lanjutkan</button>
+</div></div>
+<div class="modal-overlay" id="modal-overlay"><div class="modal">
+<h3>JAWAB PERTANYAAN</h3><p id="modal-question"></p><input type="hidden" id="modal-qa-id"/><div class="form-group"><label class="form-label">JAWABAN</label><textarea class="form-textarea" id="modal-answer" maxlength="2000"></textarea></div>
+<div class="modal-btns"><button class="btn btn-secondary" onclick="closeModal('modal-overlay')" >Batal</button><button class="btn btn-primary" onclick="submitAnswer()" >Kirim Jawaban</button></div>
+</div></div>
+<div class="modal-overlay" id="modal-delete-account"><div class="modal">
+<h3>HAPUS AKUN</h3><p>Akun kamu akan dihapus permanen. Data pesanan lama tetap tersimpan di sistem admin. Aksi ini tidak dapat dibatalkan.</p><div class="modal-btns"><button class="btn btn-secondary" onclick="closeModal('modal-delete-account')" >Batal</button><button class="btn btn-secondary" onclick="deleteAccount()" >Ya, Hapus Akun</button></div>
+</div></div>
+<div class="modal-overlay" id="modal-cancel-order"><div class="modal">
+<h3>AJUKAN PEMBATALAN</h3><p>Pembatalan perlu dikonfirmasi admin. Jika sudah membayar, pengembalian uang diurus admin.</p><input type="hidden" id="cancel-order-id"/><div class="form-group"><label class="form-label">ALASAN</label><textarea class="form-textarea" id="cancel-reason" maxlength="500"></textarea></div>
+<div class="modal-btns"><button class="btn btn-secondary" onclick="closeModal('modal-cancel-order')" >Tutup</button><button class="btn btn-cancel-order" onclick="submitCancelRequest()" >Ajukan Pembatalan</button></div>
+</div></div>
 
-<!-- ══ MODAL: LOGIN ══ -->
-<div class="modal-overlay" id="modal-login">
-  <div class="modal">
-    <h3>// MASUK KE HZTM</h3>
-    <p style="color:var(--dim);font-size:.88rem;margin-bottom:1.5rem;line-height:1.6;">
-      Login dengan akun Google untuk memesan produk dan melihat status pesanan.
-    </p>
-    <button class="btn btn-primary" style="width:100%;justify-content:center;" onclick="loginGoogle()">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-        <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-        <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/>
-        <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-      </svg>
-      Masuk dengan Google
-    </button>
-    <button class="btn btn-secondary" style="width:100%;justify-content:center;margin-top:.75rem;" onclick="closeModal('modal-login')">Batal</button>
-  </div>
-</div>
-
-<!-- ══ MODAL: SET NAME ══ -->
-<div class="modal-overlay" id="modal-setname">
-  <div class="modal">
-    <h3>// SELAMAT DATANG!</h3>
-    <p style="color:var(--dim);font-size:.88rem;margin-bottom:1.5rem;">Masukkan nama yang akan ditampilkan di HZTM.</p>
-    <div class="form-group">
-      <label class="form-label">NAMA LENGKAP <span>*</span></label>
-      <input type="text" class="form-input" id="input-displayname" placeholder="Nama kamu..." onkeydown="if(event.key==='Enter')saveDisplayName()"/>
-    </div>
-    <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:.5rem;" onclick="saveDisplayName()">
-      ▸ Simpan & Lanjutkan
-    </button>
-  </div>
-</div>
-
-<!-- ══ MODAL: JAWAB Q&A ══ -->
-<div class="modal-overlay" id="modal-overlay">
-  <div class="modal">
-    <h3>// JAWAB PERTANYAAN</h3>
-    <input type="hidden" id="modal-qa-id"/>
-    <div class="form-group">
-      <label class="form-label">PERTANYAAN</label>
-      <div id="modal-question" style="font-size:.88rem;color:var(--dim);padding:.75rem;background:var(--bg-card);border:1px solid var(--border);line-height:1.5;"></div>
-    </div>
-    <div class="form-group">
-      <label class="form-label">JAWABAN <span>*</span></label>
-      <textarea class="form-textarea" id="modal-answer" placeholder="Tulis jawaban..."></textarea>
-    </div>
-    <div class="modal-btns">
-      <button class="btn btn-secondary btn-sm" onclick="closeModal('modal-overlay')">Batal</button>
-      <button class="btn btn-primary btn-sm" onclick="submitAnswer()">Kirim Jawaban</button>
-    </div>
-  </div>
-</div>
-
-<!-- ══ MODAL: HAPUS AKUN ══ -->
-<div class="modal-overlay" id="modal-delete-account">
-  <div class="modal">
-    <h3 style="color:var(--red);">⚠ HAPUS AKUN</h3>
-    <p style="color:var(--dim);font-size:.88rem;margin-bottom:1.5rem;line-height:1.65;">
-      Akun kamu akan dihapus permanen. Data pesanan lama tetap tersimpan di sistem admin
-      dengan keterangan <em>"User telah menghapus akun"</em>.<br/><br/>
-      Aksi ini <strong style="color:var(--red);">tidak dapat dibatalkan</strong>.
-    </p>
-    <div class="modal-btns">
-      <button class="btn btn-secondary btn-sm" onclick="closeModal('modal-delete-account')">Batal</button>
-      <button class="btn btn-sm" style="background:var(--red);color:#fff;clip-path:none;" onclick="deleteAccount()">Ya, Hapus Akun</button>
-    </div>
-  </div>
-</div>
-
-<!-- ══ MODAL: AJUKAN BATAL ══ -->
-<div class="modal-overlay" id="modal-cancel-order">
-  <div class="modal">
-    <h3>// AJUKAN PEMBATALAN</h3>
-    <p style="color:var(--dim);font-size:.88rem;margin-bottom:1rem;line-height:1.5;">Pembatalan perlu dikonfirmasi admin. Tulis alasan pembatalan:</p>
-    <input type="hidden" id="cancel-order-id"/>
-    <div class="form-group">
-      <textarea class="form-textarea" id="cancel-reason" placeholder="Alasan pembatalan..."></textarea>
-    </div>
-    <div class="modal-btns">
-      <button class="btn btn-secondary btn-sm" onclick="closeModal('modal-cancel-order')">Tutup</button>
-      <button class="btn btn-sm btn-cancel-order" onclick="submitCancelRequest()">Ajukan Pembatalan</button>
-    </div>
-  </div>
-</div>
-
-<!-- ══════════════════════════════════════ -->
-<!-- PAGE: HOME                            -->
-<!-- ══════════════════════════════════════ -->
 <div class="page active" id="page-home">
   <section class="hero">
-    <div class="hero-bg"></div>
-    <img id="hero-bg-img" src="" alt="" style="display:none;" onerror="this.style.display='none'"/>
-
-    <div class="hero-badge">
-      <span class="badge-dot" id="badge-dot"></span>
-      <span id="badge-text">Memuat...</span>
-    </div>
-
-    <h1 class="hero-title">HZTM<span>TEKNOLOGI</span></h1>
-    <p class="hero-subtitle">Horizon Zetta Teknologi Mandiri · Est. 2026</p>
-    <p class="hero-desc">
-      Platform marketplace lokal komponen elektronika, IoT, dan alat rakitan.
-      Sistem pemesanan COD sederhana, aman, dan profesional —
-      khusus area Kecamatan Lawang, Kabupaten Malang.
-    </p>
-    <div class="hero-tags">
-      <span class="hero-tag">Elektronika</span>
-      <span class="hero-tag">Internet of Things</span>
-      <span class="hero-tag">Programming</span>
-      <span class="hero-tag">Marketplace Lokal</span>
-    </div>
-    <div class="hero-cta">
-      <button class="btn btn-primary" onclick="showPage('marketplace')">▸ Lihat Marketplace</button>
-      <button class="btn btn-secondary" onclick="showPage('bantuan')">Bantuan & Pertanyaan</button>
-    </div>
+    <img id="hero-bg-img" alt="" style="display:none" onerror="this.style.display='none'"/>
+    <h1 class="hero-title"><b id="home-title"></b><span id="home-highlight"></span></h1>
+    <p class="hero-subtitle" id="home-subtitle"></p>
+    <p class="hero-desc" id="home-desc"></p>
+    <div class="hero-tags" id="home-tags"></div>
+    <div class="hero-cta"><button class="btn btn-primary" onclick="showPage('marketplace')" >Lihat Marketplace</button><button class="btn btn-secondary" onclick="showPage('bantuan')" >Bantuan &amp; Pertanyaan</button></div>
   </section>
-
-  <!-- Q&A Publik -->
-  <div class="section">
-    <div class="section-label">PUBLIC Q&A</div>
-    <h2 class="section-title">Pertanyaan & Jawaban</h2>
-    <p style="color:var(--dim);font-size:.88rem;margin-bottom:2rem;">
-      Pertanyaan yang sudah dijawab admin tampil di sini sebagai referensi bersama.
-    </p>
-    <div class="qa-list" id="qa-public-list">
-      <div class="qa-empty" id="qa-empty">// BELUM ADA PERTANYAAN — Jadilah yang pertama bertanya!</div>
-    </div>
-    <div style="margin-top:2rem;display:flex;gap:1rem;flex-wrap:wrap;">
-      <button class="btn btn-secondary" onclick="showPage('bantuan')">+ Kirim Pertanyaan</button>
-      <button class="btn btn-secondary" onclick="showPage('donasi')">♥ Dukung HZTM</button>
-    </div>
-  </div>
-
-  <footer>
-    <div class="footer-inner">
-      <div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div>
-      <a class="footer-email" href="mailto:hztm2243@gmail.com">hztm2243@gmail.com</a>
-      <button class="footer-admin-btn" onclick="handleAdminBtn()">[ ADMIN ]</button>
-    </div>
-  </footer>
+  <section class="section" id="home-infos" hidden><h2 class="section-title">Informasi</h2><div class="home-body home-grid"></div></section>
+  <section class="section" id="home-founder" hidden><h2 class="section-title">Pendiri HZTM</h2><div class="home-body founder"></div></section>
+  <section class="section" id="home-links" hidden><h2 class="section-title">Proyek &amp; Website Lain</h2><div class="home-body home-grid"></div></section>
+  <section class="section" id="home-contacts" hidden><h2 class="section-title">Kontak Resmi</h2><div class="home-body home-grid"></div></section>
+  <section class="section">
+    <div class="section-label">PUBLIC Q&amp;A</div><h2 class="section-title">Pertanyaan &amp; Jawaban</h2>
+    <div class="qa-list" id="qa-public-list"></div>
+    <div><button class="btn btn-secondary" onclick="showPage('bantuan')" >+ Kirim Pertanyaan</button><button class="btn btn-secondary" onclick="showPage('donasi')" >♥ Dukung HZTM</button></div>
+  </section>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
 </div>
 
-<!-- ══════════════════════════════════════ -->
-<!-- PAGE: MARKETPLACE                     -->
-<!-- ══════════════════════════════════════ -->
 <div class="page" id="page-marketplace">
-  <div class="page-header">
-    <div class="section-label">STORE</div>
-    <h1>Marketplace</h1>
-    <p>Komponen elektronika, modul IoT, dan alat rakitan — COD area Kecamatan Lawang</p>
+  <div class="page-header"><div class="section-label">STORE</div><h1>Marketplace</h1><p>Komponen elektronika, modul IoT, dan alat rakitan — khusus area Kecamatan Lawang</p></div>
+  <div class="section">
+    <div class="info-box"><h3>KETENTUAN PEMESANAN</h3><ul>
+      <li>Hanya melayani area <strong>Kecamatan Lawang, Kabupaten Malang</strong></li>
+      <li>Pembayaran hanya melalui <strong>QRIS</strong></li>
+      <li>Wajib mencantumkan <strong>nomor WhatsApp aktif</strong> dan titik rumah di peta</li>
+      <li>Nomor admin tampil setelah pesanan disetujui</li>
+      <li>Wajib login untuk membuat pesanan</li>
+    </ul></div>
+    <div class="page-action"><button class="btn btn-primary" onclick="showPage('keranjang')" >Lihat Keranjang</button></div>
+    <div class="cards-grid" id="product-list"><div class="empty-state">Memuat produk...</div></div>
   </div>
-  <div class="section" style="padding-top:0;">
-    <div class="info-box">
-      <h3>⚠ KETENTUAN PEMESANAN</h3>
-      <ul>
-        <li>Hanya melayani area <strong style="color:var(--text);">Kecamatan Lawang, Kabupaten Malang</strong></li>
-        <li>Sistem pembelian hanya melayani <strong style="color:var(--text);">COD (Cash on Delivery)</strong></li>
-        <li>Pembeli wajib mencantumkan <strong style="color:var(--text);">nomor WhatsApp aktif</strong></li>
-        <li>Nomor admin diberikan setelah pesanan dikonfirmasi</li>
-        <li>Luar daerah Lawang: <strong style="color:var(--text);">datang langsung</strong> ke tempat</li>
-        <li>Sistem COD — ongkir tidak dihitung</li>
-        <li>Wajib login untuk membuat pesanan</li>
-      </ul>
-    </div>
-    <div style="display:flex;justify-content:flex-end;margin-bottom:1.5rem;">
-      <button class="btn btn-primary" onclick="goToOrder()">▸ Buat Pesanan</button>
-    </div>
-    <div class="cards-grid" id="product-list">
-      <div class="empty-state">// MEMUAT PRODUK...</div>
-    </div>
-  </div>
-  <footer><div class="footer-inner">
-    <div class="footer-copy">© HZTM 2026</div>
-    <a class="footer-email" href="mailto:hztm2243@gmail.com">hztm2243@gmail.com</a>
-    <button class="footer-admin-btn" onclick="handleAdminBtn()">[ ADMIN ]</button>
-  </div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
 </div>
 
-<!-- ══════════════════════════════════════ -->
-<!-- PAGE: ORDER                           -->
-<!-- ══════════════════════════════════════ -->
+<div class="page" id="page-keranjang">
+  <div class="page-header"><div class="section-label">CART</div><h1>Keranjang</h1></div>
+  <div class="section"><div class="form-container"><div id="cart-list"></div><div class="action-btns"><button class="btn btn-primary" onclick="showPage('order')" id="btn-checkout" hidden>Lanjut Pesan</button><button class="btn btn-secondary" onclick="showPage('marketplace')" >Tambah Barang</button></div></div></div>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
+</div>
+
 <div class="page" id="page-order">
-  <div class="page-header">
-    <div class="section-label">ORDER</div>
-    <h1>Buat Pesanan</h1>
-    <p>Isi formulir dengan lengkap dan benar. Pesanan akan diproses oleh admin.</p>
-  </div>
-  <div class="section" style="padding-top:0;">
-    <div class="form-container">
-
-      <div class="form-group">
-        <label class="form-label">NOMOR WHATSAPP <span>*</span></label>
-        <input type="tel" class="form-input" id="order-wa" placeholder="Contoh: 08123456789"/>
-        <div class="form-addon">Admin akan menghubungi via WhatsApp setelah pesanan dikonfirmasi</div>
-      </div>
-
-      <div class="form-group">
-        <label class="form-label">ALAMAT — JALAN / DUSUN / GANG <span>*</span></label>
-        <input type="text" class="form-input" id="order-address" placeholder="Jl. Contoh No. 1, Dusun ..."/>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.5rem;">
-          <input type="text" class="form-input" id="order-rtrw" placeholder="RT/RW (opsional)"/>
-          <input type="text" class="form-input" id="order-patokan" placeholder="Patokan (opsional)"/>
-        </div>
-        <div class="address-suffix">+ Kecamatan Lawang, Kabupaten Malang (otomatis)</div>
-      </div>
-
-      <div class="form-group">
-        <label class="form-label">PRODUK DIPESAN <span>*</span></label>
-        <div id="order-items-list"></div>
-        <button class="btn btn-secondary btn-sm" onclick="addOrderItem()" style="margin-top:.75rem;">+ Tambah Produk</button>
-      </div>
-
-      <div class="order-total-box" id="order-total-box" style="display:none;">
-        <div style="font-family:var(--font-mono);font-size:.7rem;color:var(--dim);margin-bottom:.35rem;letter-spacing:.1em;">TOTAL PESANAN</div>
-        <div id="order-total-price"></div>
-      </div>
-
-      <div class="form-group">
-        <label class="form-label">CATATAN TAMBAHAN</label>
-        <textarea class="form-textarea" id="order-note" placeholder="Catatan khusus (opsional)..."></textarea>
-      </div>
-
-      <div style="display:flex;gap:1rem;margin-top:1.5rem;flex-wrap:wrap;">
-        <button class="btn btn-primary" id="btn-submit-order" onclick="submitOrder()">▸ Kirim Pesanan</button>
-        <button class="btn btn-secondary" onclick="showPage('marketplace')">← Kembali</button>
-      </div>
-    </div>
-  </div>
-  <footer><div class="footer-inner">
-    <div class="footer-copy">© HZTM 2026</div>
-    <a class="footer-email" href="mailto:hztm2243@gmail.com">hztm2243@gmail.com</a>
-    <button class="footer-admin-btn" onclick="handleAdminBtn()">[ ADMIN ]</button>
-  </div></footer>
+  <div class="page-header"><div class="section-label">ORDER</div><h1>Buat Pesanan</h1><p>Isi formulir dengan lengkap dan benar.</p></div>
+  <div class="section"><div class="form-container">
+<div class="form-group"><label class="form-label">NOMOR WHATSAPP <span>*</span></label><input type="tel" class="form-input" id="order-wa" maxlength="16" placeholder="Contoh: 08123456789"/><div class="form-addon">Dipakai admin untuk menghubungi kamu setelah pesanan disetujui</div></div>
+<div class="form-group"><label class="form-label">ALAMAT — JALAN / DUSUN / GANG <span>*</span></label><input type="text" class="form-input" id="order-address" maxlength="250"/><input type="text" class="form-input" id="order-rtrw" maxlength="30" placeholder="RT/RW (opsional)"/><input type="text" class="form-input" id="order-patokan" maxlength="100" placeholder="Patokan (opsional)"/><div class="form-addon">+ Kecamatan Lawang, Kabupaten Malang (otomatis)</div></div>
+<div class="form-group"><label class="form-label">TITIK LOKASI RUMAH <span>*</span></label><div class="form-addon">Ketuk peta untuk menandai rumah kamu.</div><div id="order-map"></div><button class="btn btn-secondary btn-sm" onclick="useMyLocation()" >Gunakan Lokasi Saya</button><div class="form-addon"><span id="map-status">Belum ada titik.</span></div></div>
+<div class="order-total-box"><div id="order-summary"></div></div>
+<div class="form-group"><label class="form-label">CATATAN TAMBAHAN</label><textarea class="form-textarea" id="order-note" maxlength="500" placeholder="Opsional"></textarea></div>
+<div class="action-btns"><button class="btn btn-primary" onclick="submitOrder()" id="btn-submit-order">Kirim Pesanan</button><button class="btn btn-secondary" onclick="showPage('keranjang')" >← Kembali</button></div>
+  </div></div>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
 </div>
 
-<!-- ══════════════════════════════════════ -->
-<!-- PAGE: PESANAN SAYA                    -->
-<!-- ══════════════════════════════════════ -->
 <div class="page" id="page-pesanan">
-  <div class="page-header">
-    <div class="section-label">MY ORDERS</div>
-    <h1>Pesanan Saya</h1>
-    <p>Riwayat dan status pesanan kamu secara realtime.</p>
-  </div>
-  <div class="section" style="padding-top:0;">
-    <div id="pesanan-list">
-      <div class="loading-state">Memuat pesanan...</div>
-    </div>
-  </div>
-  <footer><div class="footer-inner">
-    <div class="footer-copy">© HZTM 2026</div>
-    <a class="footer-email" href="mailto:hztm2243@gmail.com">hztm2243@gmail.com</a>
-  </div></footer>
+  <div class="page-header"><div class="section-label">MY ORDERS</div><h1>Pesanan Saya</h1><p>Riwayat dan status pesanan kamu.</p></div>
+  <div class="section"><div id="pesanan-list"></div></div>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a></div></footer>
 </div>
 
-<!-- ══════════════════════════════════════ -->
-<!-- PAGE: BANTUAN                         -->
-<!-- ══════════════════════════════════════ -->
 <div class="page" id="page-bantuan">
-  <div class="page-header">
-    <div class="section-label">SUPPORT</div>
-    <h1>Bantuan & Pertanyaan</h1>
-    <p>Pertanyaan akan dijawab admin dan tampil di halaman utama sebagai referensi.</p>
-  </div>
-  <div class="section" style="padding-top:0;">
-    <div class="form-container">
-      <div class="form-group">
-        <label class="form-label">PERTANYAAN / KENDALA <span>*</span></label>
-        <textarea class="form-textarea" id="qa-question" placeholder="Tulis pertanyaan atau kendala kamu di sini..." style="min-height:130px;"></textarea>
-      </div>
-      <button class="btn btn-primary" id="btn-submit-qa" onclick="submitQuestion()">▸ Kirim Pertanyaan</button>
-    </div>
-  </div>
-  <footer><div class="footer-inner">
-    <div class="footer-copy">© HZTM 2026</div>
-    <a class="footer-email" href="mailto:hztm2243@gmail.com">hztm2243@gmail.com</a>
-    <button class="footer-admin-btn" onclick="handleAdminBtn()">[ ADMIN ]</button>
-  </div></footer>
+  <div class="page-header"><div class="section-label">SUPPORT</div><h1>Bantuan &amp; Pertanyaan</h1><p>Pertanyaan dijawab admin. Jawaban bisa ditampilkan di halaman utama bersama nama kamu.</p></div>
+  <div class="section"><div class="form-container">
+<div class="form-group"><label class="form-label">PERTANYAAN / KENDALA <span>*</span></label><textarea class="form-textarea" id="qa-question" maxlength="1000"></textarea></div>
+<button class="btn btn-primary" onclick="submitQuestion()" id="btn-submit-qa">Kirim Pertanyaan</button><div class="qa-list" id="my-questions"></div></div></div>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
 </div>
 
-<!-- ══════════════════════════════════════ -->
-<!-- PAGE: DONASI                          -->
-<!-- ══════════════════════════════════════ -->
 <div class="page" id="page-donasi">
-  <div class="page-header">
-    <div class="section-label">SUPPORT US</div>
-    <h1>Dukungan Donasi</h1>
-    <p>Bantu pengembangan HZTM dan project teknologi lokal</p>
-  </div>
-  <div class="section" style="padding-top:0;">
-    <div class="donate-box">
-      <div class="donate-icon">⚡</div>
-      <div class="donate-title">Dukung HZTM</div>
-      <div class="donate-desc">
-        Donasi Anda membantu pengembangan website, pembelian komponen untuk riset,
-        dan project teknologi lokal Lawang yang lebih baik. Setiap dukungan sangat berarti bagi kami.
-      </div>
-      <a id="donate-link" href="#" class="btn btn-orange" target="_blank" onclick="handleDonateClick(event)">
-        ♥ Donasi Sekarang
-      </a>
-    </div>
-  </div>
-  <footer><div class="footer-inner">
-    <div class="footer-copy">© HZTM 2026</div>
-    <a class="footer-email" href="mailto:hztm2243@gmail.com">hztm2243@gmail.com</a>
-    <button class="footer-admin-btn" onclick="handleAdminBtn()">[ ADMIN ]</button>
-  </div></footer>
+  <div class="page-header"><div class="section-label">SUPPORT US</div><h1>Dukungan Donasi</h1><p>Bantu pengembangan HZTM dan project teknologi lokal</p></div>
+  <div class="section"><div class="donate-box">
+    <div class="donate-title">Dukung HZTM</div>
+    <div class="donate-desc">Donasi Anda membantu pengembangan website, pembelian komponen untuk riset, dan project teknologi lokal Lawang yang lebih baik. Setiap dukungan sangat berarti bagi kami.</div>
+    <div id="donate-content"></div>
+  </div></div>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
 </div>
 
-<!-- ══════════════════════════════════════ -->
-<!-- PAGE: ADMIN                           -->
-<!-- ══════════════════════════════════════ -->
 <div class="page" id="page-admin">
-
-  <!-- perlu login dulu -->
-  <div id="admin-need-login" style="display:none;">
-    <div class="admin-login">
-      <h2>// LOGIN DULU</h2>
-      <p style="color:var(--dim);font-size:.88rem;text-align:center;margin-bottom:1.5rem;line-height:1.6;">
-        Kamu perlu login dengan Google terlebih dahulu sebelum mengakses admin panel.
-      </p>
-      <button class="btn btn-primary" style="width:100%;justify-content:center;" onclick="openModal('modal-login')">
-        Masuk dengan Google
-      </button>
-      <button class="btn btn-secondary" style="width:100%;justify-content:center;margin-top:.75rem;" onclick="showPage('home')">
-        ← Kembali
-      </button>
-    </div>
-  </div>
-
-  <!-- input password -->
-  <div id="admin-login-wrap" style="display:none;">
-    <div class="admin-login">
-      <h2>// ADMIN LOGIN</h2>
-      <p style="color:var(--dim);font-size:.72rem;text-align:center;margin-bottom:1.5rem;font-family:var(--font-mono);">
-        Login sebagai: <span id="admin-login-name" style="color:var(--accent);"></span>
-      </p>
-      <div class="form-group">
-        <label class="form-label">PASSWORD ADMIN <span>*</span></label>
-        <input type="password" class="form-input" id="admin-pass" placeholder="••••••••"
-          onkeydown="if(event.key==='Enter')adminLogin()"/>
-      </div>
-      <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:.5rem;" onclick="adminLogin()">
-        ▸ Masuk
-      </button>
-      <button class="btn btn-secondary" style="width:100%;justify-content:center;margin-top:.75rem;" onclick="showPage('home')">
-        ← Kembali
-      </button>
-    </div>
-  </div>
-
-  <!-- panel admin -->
-  <div id="admin-panel-wrap" style="display:none;">
-    <div class="admin-panel" style="padding-top:80px;">
-
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2rem;flex-wrap:wrap;gap:1rem;">
-        <div>
-          <div class="section-label">ADMIN PANEL</div>
-          <h2 style="font-family:var(--font-head);font-size:1.1rem;">Kelola HZTM</h2>
-        </div>
-        <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;">
-          <div style="display:flex;align-items:center;gap:.5rem;">
-            <span style="font-family:var(--font-mono);font-size:.65rem;color:var(--dim);">STATUS:</span>
-            <button class="btn btn-sm" id="admin-toggle-btn" onclick="toggleAdminStatus()">...</button>
-          </div>
-          <button class="btn btn-secondary btn-sm" onclick="showPage('home')">← Home</button>
-          <button class="btn btn-secondary btn-sm" onclick="adminLogout()">Keluar Admin</button>
-        </div>
-      </div>
-
-      <div class="admin-tabs">
-        <button class="admin-tab active" onclick="switchAdminTab('pesanan',this)">Pesanan</button>
-        <button class="admin-tab" onclick="switchAdminTab('produk',this)">Produk</button>
-        <button class="admin-tab" onclick="switchAdminTab('tambah-produk',this)">+ Produk</button>
-        <button class="admin-tab" onclick="switchAdminTab('qa',this)">Q&A</button>
-        <button class="admin-tab" onclick="switchAdminTab('pengaturan',this)">Pengaturan</button>
-      </div>
-
-      <!-- PESANAN -->
-      <div class="admin-section active" id="tab-pesanan">
-        <h3 style="font-family:var(--font-head);font-size:.82rem;color:var(--accent);margin-bottom:1.5rem;">PESANAN MASUK</h3>
-        <div style="overflow-x:auto;">
-          <table class="admin-table">
-            <thead><tr>
-              <th>Waktu</th><th>User</th><th>WA</th><th>Produk</th>
-              <th>Total</th><th>Alamat</th><th>Status</th><th>Aksi</th>
-            </tr></thead>
-            <tbody id="orders-tbody">
-              <tr><td colspan="8" class="table-empty">Memuat...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- PRODUK -->
-      <div class="admin-section" id="tab-produk">
-        <h3 style="font-family:var(--font-head);font-size:.82rem;color:var(--accent);margin-bottom:1.5rem;">DAFTAR PRODUK</h3>
-        <div style="overflow-x:auto;">
-          <table class="admin-table">
-            <thead><tr><th>Kode</th><th>Nama</th><th>Harga</th><th>Stok</th><th>Aksi</th></tr></thead>
-            <tbody id="products-tbody">
-              <tr><td colspan="5" class="table-empty">Memuat...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- TAMBAH PRODUK -->
-      <div class="admin-section" id="tab-tambah-produk">
-        <h3 style="font-family:var(--font-head);font-size:.82rem;color:var(--accent);margin-bottom:1.5rem;" id="add-product-title">TAMBAH PRODUK BARU</h3>
-        <input type="hidden" id="edit-product-id"/>
-        <div class="admin-form-grid">
-          <div class="form-group">
-            <label class="form-label">KODE PRODUK</label>
-            <input type="text" class="form-input" id="p-code" style="font-family:var(--font-mono);color:var(--accent);background:var(--bg-panel);" readonly/>
-            <div class="form-addon">Kode otomatis — tidak bisa diubah manual</div>
-          </div>
-          <div class="form-group">
-            <label class="form-label">NAMA PRODUK <span>*</span></label>
-            <input type="text" class="form-input" id="p-name" placeholder="Nama produk"/>
-          </div>
-          <div class="form-group">
-            <label class="form-label">HARGA (Rp) <span>*</span></label>
-            <input type="number" class="form-input" id="p-price" placeholder="25000" min="0"/>
-          </div>
-          <div class="form-group">
-            <label class="form-label">JUMLAH STOK <span>*</span></label>
-            <input type="number" class="form-input" id="p-stock-qty" placeholder="10" min="0" value="0"/>
-          </div>
-        </div>
-        <div class="form-group">
-          <label class="form-label">DESKRIPSI SINGKAT</label>
-          <textarea class="form-textarea" id="p-desc" placeholder="Deskripsi produk..." style="min-height:80px;"></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label">FOTO PRODUK</label>
-          <div class="upload-area" onclick="document.getElementById('p-img-input').click()">
-            <input type="file" id="p-img-input" accept="image/*" onchange="previewImg(event)"/>
-            <div>Klik untuk upload foto (JPG / PNG / WEBP)</div>
-            <img id="img-preview"/>
-          </div>
-          <input type="hidden" id="p-img-data"/>
-        </div>
-        <div style="display:flex;gap:.75rem;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="btn-save-product" onclick="saveProduct()">▸ Simpan Produk</button>
-          <button class="btn btn-secondary" onclick="cancelEdit()">Batal</button>
-        </div>
-      </div>
-
-      <!-- Q&A -->
-      <div class="admin-section" id="tab-qa">
-        <h3 style="font-family:var(--font-head);font-size:.82rem;color:var(--accent);margin-bottom:1.5rem;">PERTANYAAN PENGGUNA</h3>
-        <div id="qa-admin-list">
-          <p class="td-empty">Memuat...</p>
-        </div>
-      </div>
-
-      <!-- PENGATURAN -->
-      <div class="admin-section" id="tab-pengaturan">
-        <h3 style="font-family:var(--font-head);font-size:.82rem;color:var(--accent);margin-bottom:1.5rem;">PENGATURAN</h3>
-
-        <div class="form-group" style="max-width:480px;">
-          <label class="form-label">GANTI PASSWORD ADMIN</label>
-          <input type="password" class="form-input" id="new-pass" placeholder="Password baru (min 4 karakter)"/>
-          <input type="password" class="form-input" id="confirm-pass" placeholder="Konfirmasi password" style="margin-top:.5rem;"/>
-          <div class="form-addon" style="margin-bottom:.75rem;">Semua admin akan otomatis logout setelah password diganti.</div>
-          <button class="btn btn-secondary btn-sm" onclick="changePassword()">Ganti Password</button>
-        </div>
-
-        <div class="form-group" style="max-width:480px;margin-top:2rem;">
-          <label class="form-label">NOMOR WHATSAPP ADMIN</label>
-          <input type="text" class="form-input" id="admin-wa-input" placeholder="081235487980"/>
-          <div class="form-addon">Nomor ini diberikan ke pembeli setelah pesanan dikonfirmasi</div>
-          <button class="btn btn-secondary btn-sm" onclick="saveAdminWa()" style="margin-top:.75rem;">Simpan Nomor</button>
-        </div>
-
-        <div class="form-group" style="max-width:480px;margin-top:2rem;">
-          <label class="form-label">BACKGROUND / HEADER IMAGE (URL)</label>
-          <input type="text" class="form-input" id="bg-url" placeholder="https://i.imgur.com/xxx.jpg"/>
-          <div class="form-addon">URL gambar untuk background halaman utama</div>
-          <button class="btn btn-secondary btn-sm" onclick="saveBgUrl()" style="margin-top:.75rem;">Simpan Background</button>
-        </div>
-
-        <div class="form-group" style="max-width:480px;margin-top:2rem;">
-          <label class="form-label">LINK DONASI</label>
-          <input type="text" class="form-input" id="donate-url-input" placeholder="https://saweria.co/..."/>
-          <button class="btn btn-secondary btn-sm" onclick="saveDonateUrl()" style="margin-top:.75rem;">Simpan Link Donasi</button>
-        </div>
-      </div>
-
-    </div><!-- /admin-panel -->
-  </div><!-- /admin-panel-wrap -->
-
-  <footer><div class="footer-inner">
-    <div class="footer-copy">© HZTM 2026 — Admin Panel</div>
-    <a class="footer-email" href="mailto:hztm2243@gmail.com">hztm2243@gmail.com</a>
-  </div></footer>
+  <div id="admin-need-login" style="display:none"><div class="admin-login"><h2>LOGIN DULU</h2><p>Login dengan Google terlebih dahulu.</p><button class="btn btn-primary" onclick="openModal('modal-login')" >Masuk dengan Google</button></div></div>
+  <div id="admin-login-wrap" style="display:none"><div class="admin-login"><h2>ADMIN LOGIN</h2><p>Login sebagai: <span id="admin-login-name"></span></p>
+<div class="form-group"><label class="form-label">PASSWORD ADMIN</label><input type="password" class="form-input" id="admin-pass" onkeydown="if(event.key==='Enter')adminLogin()"/></div>
+<button class="btn btn-primary" onclick="adminLogin()" >Masuk</button></div></div>
+  <div id="admin-panel-wrap" style="display:none"><div class="admin-panel">
+    <div><div><div class="section-label">ADMIN PANEL</div><h2>Kelola HZTM</h2></div><div><button class="btn btn-secondary btn-sm" onclick="adminLogout()" >Keluar Admin</button></div></div>
+    <div class="admin-tabs"><button class="admin-tab active" data-tab="pesanan" onclick="switchAdminTab('pesanan')">Pesanan</button><button class="admin-tab" data-tab="produk" onclick="switchAdminTab('produk')">Produk</button><button class="admin-tab" data-tab="tambah-produk" onclick="switchAdminTab('tambah-produk')">+ Produk</button><button class="admin-tab" data-tab="qa" onclick="switchAdminTab('qa')">Q&amp;A</button><button class="admin-tab" data-tab="beranda" onclick="switchAdminTab('beranda')">Isi Beranda</button><button class="admin-tab" data-tab="pengaturan" onclick="switchAdminTab('pengaturan')">Pengaturan</button></div>
+<div class="admin-section active" id="tab-pesanan">
+<div id="orders-list"></div>
+</div>
+<div class="admin-section" id="tab-produk">
+<div class="table-wrap"><table class="admin-table"><thead><tr><th>Kode</th><th>Nama</th><th>Harga</th><th>Stok</th><th>Aksi</th></tr></thead><tbody id="products-tbody"></tbody></table></div>
+</div>
+<div class="admin-section" id="tab-tambah-produk">
+<h3 id="add-product-title">TAMBAH PRODUK BARU</h3><input type="hidden" id="edit-product-id"/><div class="admin-form-grid"><div class="form-group"><label class="form-label">KODE PRODUK</label><input type="text" class="form-input" id="p-code" readonly/></div>
+<div class="form-group"><label class="form-label">NAMA PRODUK *</label><input type="text" class="form-input" id="p-name" /></div>
+<div class="form-group"><label class="form-label">HARGA (Rp) *</label><input type="number" class="form-input" id="p-price" min="0"/></div>
+<div class="form-group"><label class="form-label">JUMLAH STOK *</label><input type="number" class="form-input" id="p-stock-qty" min="0" value="0"/></div>
+</div><div class="form-group"><label class="form-label">DESKRIPSI SINGKAT</label><textarea class="form-textarea" id="p-desc" ></textarea></div>
+<div class="form-group"><label class="form-label">FOTO PRODUK</label><input type="file" class="form-input" id="p-img-input" accept="image/*" data-image="p-img-data,img-preview"/><input type="hidden" id="p-img-data"/><img class="preview" id="img-preview" alt=""/></div>
+<div class="action-btns"><button class="btn btn-primary" onclick="saveProduct()" id="btn-save-product">Simpan Produk</button><button class="btn btn-secondary" onclick="cancelEdit()" >Batal</button></div>
+</div>
+<div class="admin-section" id="tab-qa">
+<div id="qa-admin-list"></div>
+</div>
+<div class="admin-section" id="tab-beranda">
+<div class="form-group"><label class="form-label">JUDUL</label><input type="text" class="form-input" id="home-f-title" /></div>
+<div class="form-group"><label class="form-label">JUDUL BARIS KEDUA</label><input type="text" class="form-input" id="home-f-highlight" /></div>
+<div class="form-group"><label class="form-label">SUBJUDUL</label><input type="text" class="form-input" id="home-f-subtitle" /></div>
+<div class="form-group"><label class="form-label">DESKRIPSI</label><textarea class="form-textarea" id="home-f-desc" ></textarea></div>
+<div class="form-group"><label class="form-label">TAG (pisahkan dengan koma)</label><input type="text" class="form-input" id="home-f-tags" /></div>
+<div class="form-group"><label class="form-label">INFORMASI / PENGUMUMAN</label><div id="rows-infos"></div><button class="btn btn-secondary btn-sm" data-act="add-row" data-id="infos">+ Informasi</button></div>
+<div class="form-group"><label class="form-label">KONTAK RESMI</label><div id="rows-contacts"></div><button class="btn btn-secondary btn-sm" data-act="add-row" data-id="contacts">+ Kontak</button></div>
+<div class="form-group"><label class="form-label">LINK PROYEK / WEBSITE</label><div id="rows-links"></div><button class="btn btn-secondary btn-sm" data-act="add-row" data-id="links">+ Link</button></div>
+<div class="form-group"><label class="form-label">NAMA PENDIRI</label><input type="text" class="form-input" id="home-f-founderName" /></div>
+<div class="form-group"><label class="form-label">BIODATA PENDIRI</label><textarea class="form-textarea" id="home-f-founderBio" ></textarea></div>
+<div class="form-group"><label class="form-label">FOTO PENDIRI</label><input type="file" class="form-input" accept="image/*" data-image="home-f-founderPhoto,founder-preview"/><input type="hidden" id="home-f-founderPhoto"/><img class="preview" id="founder-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="home-f-founderPhoto,founder-preview">Kosongkan Gambar</button></div><div class="form-group"><label class="form-label">EMAIL DI BAGIAN BAWAH HALAMAN</label><input type="email" class="form-input" id="home-f-footerEmail" /></div>
+<button class="btn btn-primary" onclick="saveHome()" >Simpan Isi Beranda</button>
+</div>
+<div class="admin-section" id="tab-pengaturan">
+<div class="form-group"><label class="form-label">GANTI PASSWORD ADMIN</label><input type="password" class="form-input" id="new-pass" placeholder="Password baru (min 12 karakter)"/><input type="password" class="form-input" id="confirm-pass" placeholder="Konfirmasi password"/><button class="btn btn-secondary btn-sm" onclick="changePassword()" >Ganti Password</button><div class="form-addon">Semua admin otomatis logout setelah diganti.</div></div>
+<div class="form-group"><label class="form-label">NOMOR WHATSAPP ADMIN</label><input type="tel" class="form-input" id="admin-wa-input" maxlength="20"/><div class="form-addon">Tampil ke pembeli setelah pesanan disetujui</div></div>
+<div class="form-group"><label class="form-label">EMAIL NOTIFIKASI ADMIN</label><input type="email" class="form-input" id="admin-email-input" maxlength="100"/><button class="btn btn-secondary btn-sm" onclick="saveAdminContact()" >Simpan Kontak Admin</button><div class="form-addon">Dipakai notifikasi email (tahap berikutnya)</div></div>
+<div class="form-group"><label class="form-label">BACKGROUND / HEADER IMAGE (URL)</label><input type="text" class="form-input" id="bg-url" /><button class="btn btn-secondary btn-sm" onclick="saveBgUrl()" >Simpan Background</button></div>
+<div class="form-group"><label class="form-label">GAMBAR QRIS</label><input type="file" class="form-input" accept="image/*" data-image="qris-img,qris-preview"/><input type="hidden" id="qris-img"/><img class="preview" id="qris-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="qris-img,qris-preview">Kosongkan Gambar</button><label class="form-label">LINK PEMBAYARAN (opsional)</label><input type="url" class="form-input" id="qris-link" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveQris()" >Simpan QRIS</button></div><div class="form-group"><label class="form-label">GAMBAR DONASI</label><input type="file" class="form-input" accept="image/*" data-image="donate-img,donate-preview"/><input type="hidden" id="donate-img"/><img class="preview" id="donate-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="donate-img,donate-preview">Kosongkan Gambar</button><label class="form-label">LINK DONASI (opsional)</label><input type="url" class="form-input" id="donate-link-input" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveDonate()" >Simpan Donasi</button></div>
+</div>
+  </div></div>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026 — Horizon Zetta Teknologi Mandiri</div><a class="footer-email"></a></div></footer>
 </div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
