@@ -4,7 +4,9 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>HZTM — Main Website</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.12.1/firebase-app.js"/>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.12.1/firebase-firestore.js"/>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.12.1/firebase-auth.js"/>
   <link rel="stylesheet" href="style.css"/>
 </head>
 <body>
@@ -30,6 +32,7 @@
   <div class="ud-info"><img id="ud-photo" src="" alt="" onerror="this.style.display='none'"/><div><div class="ud-name" id="ud-name"></div><div class="ud-email" id="ud-email"></div></div></div>
   <hr class="ud-divider"/>
   <button class="ud-btn" onclick="showPage('pesanan')">📦 Pesanan Saya</button>
+  <button class="ud-btn" onclick="showPage('admin')">🛠 Admin</button>
   <button class="ud-btn" onclick="logoutUser()">↩ Logout</button>
   <hr class="ud-divider"/>
   <button class="ud-btn ud-btn-danger" onclick="confirmDeleteAccount()">🗑 Hapus Akun</button>
@@ -62,11 +65,12 @@
 </div></div>
 
 <div class="page active" id="page-home">
-  <section class="hero">
+  <section class="hero loading" id="hero">
     <img id="hero-bg-img" alt="" style="display:none" onerror="this.style.display='none'"/>
     <h1 class="hero-title"><b id="home-title"></b><span id="home-highlight"></span></h1>
     <p class="hero-subtitle" id="home-subtitle"></p>
     <p class="hero-desc" id="home-desc"></p>
+    <div class="hero-skeleton" aria-label="Memuat"><i></i><i></i><i></i></div>
     <div class="hero-tags" id="home-tags"></div>
     <div class="hero-cta"><button class="btn btn-primary" onclick="showPage('marketplace')" >Lihat Marketplace</button><button class="btn btn-secondary" onclick="showPage('bantuan')" >Bantuan &amp; Pertanyaan</button></div>
   </section>
@@ -79,7 +83,7 @@
     <div class="qa-list" id="qa-public-list"></div>
     <div><button class="btn btn-secondary" onclick="showPage('bantuan')" >+ Kirim Pertanyaan</button><button class="btn btn-secondary" onclick="showPage('donasi')" >♥ Dukung HZTM</button></div>
   </section>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-marketplace">
@@ -99,7 +103,7 @@
     <div class="page-action"><button class="btn btn-primary" onclick="showPage('keranjang')" >Lihat Keranjang</button></div>
     <div class="cards-grid" id="product-list"><div class="empty-state">Memuat produk...</div></div>
   </div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-detail">
@@ -124,7 +128,7 @@
     <h2 class="section-title">Ulasan Pembeli</h2>
     <div class="qa-list" id="review-list"></div>
   </div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-feed">
@@ -138,13 +142,13 @@
     </div>
     <div id="post-list"></div>
   </div></div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-keranjang">
   <div class="page-header"><div class="section-label">CART</div><h1>Keranjang</h1></div>
   <div class="section"><div class="form-container"><div id="cart-list"></div><div class="action-btns"><button class="btn btn-primary" onclick="checkoutCart()" id="btn-checkout" hidden>Lanjut Pesan</button><button class="btn btn-secondary" onclick="showPage('marketplace')" >Tambah Barang</button></div></div></div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-order">
@@ -157,21 +161,21 @@
 <div class="form-group"><label class="form-label">CATATAN TAMBAHAN</label><textarea class="form-textarea" id="order-note" maxlength="500" placeholder="Opsional"></textarea></div>
 <div class="action-btns"><button class="btn btn-primary" onclick="submitOrder()" id="btn-submit-order">Kirim Pesanan</button><button class="btn btn-secondary" onclick="backFromOrder()" >← Kembali</button></div>
   </div></div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-pesanan">
-  <div class="page-header"><div class="section-label">MY ORDERS</div><h1>Pesanan Saya</h1><p>Riwayat dan status pesanan kamu.</p></div>
+  <div class="page-header"><div class="section-label">MY ORDERS</div><h1>Pesanan Saya</h1><p>Riwayat dan status pesanan kamu.</p><p class="note">Kabar pesanan juga dikirim ke email. Cek folder <b>Spam</b>, lalu tandai "Bukan spam".</p></div>
   <div class="section"><div id="pesanan-list"></div></div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-bantuan">
-  <div class="page-header"><div class="section-label">SUPPORT</div><h1>Bantuan &amp; Pertanyaan</h1><p>Pertanyaan dijawab admin. Jawaban bisa ditampilkan di halaman utama bersama nama kamu.</p></div>
+  <div class="page-header"><div class="section-label">SUPPORT</div><h1>Bantuan &amp; Pertanyaan</h1><p>Pertanyaan dijawab admin. Jawaban bisa ditampilkan di halaman utama bersama nama kamu.</p><p class="note">Saat dijawab, kamu juga dikabari lewat email. Cek folder <b>Spam</b> juga.</p></div>
   <div class="section"><div class="form-container">
 <div class="form-group"><label class="form-label">PERTANYAAN / KENDALA <span>*</span></label><textarea class="form-textarea" id="qa-question" maxlength="1000"></textarea></div>
 <button class="btn btn-primary" onclick="submitQuestion()" id="btn-submit-qa">Kirim Pertanyaan</button><div class="qa-list" id="my-questions"></div></div></div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-donasi">
@@ -181,7 +185,7 @@
     <div class="donate-desc">Donasi Anda membantu pengembangan website. Setiap dukungan sangat berarti bagi kami.</div>
     <div id="donate-content"></div>
   </div></div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a><button class="footer-admin-btn" onclick="showPage('admin')">[ ADMIN ]</button></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
 <div class="page" id="page-admin">
@@ -228,22 +232,22 @@
 <div class="form-group"><label class="form-label">LINK PROYEK / WEBSITE</label><div id="rows-links"></div><button class="btn btn-secondary btn-sm" data-act="add-row" data-id="links">+ Link</button></div>
 <div class="form-group"><label class="form-label">NAMA PENDIRI</label><input type="text" class="form-input" id="home-f-founderName" /></div>
 <div class="form-group"><label class="form-label">BIODATA PENDIRI</label><textarea class="form-textarea" id="home-f-founderBio" ></textarea></div>
-<div class="form-group"><label class="form-label">FOTO PENDIRI</label><input type="file" class="form-input" accept="image/*" data-image="home-f-founderPhoto,founder-preview"/><input type="hidden" id="home-f-founderPhoto"/><img class="preview" id="founder-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="home-f-founderPhoto,founder-preview">Kosongkan Gambar</button></div><div class="form-group"><label class="form-label">EMAIL DI BAGIAN BAWAH HALAMAN</label><input type="email" class="form-input" id="home-f-footerEmail" /></div>
+<div class="form-group"><label class="form-label">FOTO PENDIRI</label><input type="file" class="form-input" accept="image/*" data-image="home-f-founderPhoto,founder-preview"/><input type="hidden" id="home-f-founderPhoto"/><img class="preview" id="founder-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="home-f-founderPhoto,founder-preview">Kosongkan Gambar</button></div>
 <button class="btn btn-primary" onclick="saveHome()" >Simpan Isi Beranda</button>
 </div>
 <div class="admin-section" id="tab-pengaturan">
 <div class="form-group"><label class="form-label">GANTI PASSWORD ADMIN</label><input type="password" class="form-input" id="new-pass" placeholder="Password baru (min 12 karakter)"/><input type="password" class="form-input" id="confirm-pass" placeholder="Konfirmasi password"/><button class="btn btn-secondary btn-sm" onclick="changePassword()" >Ganti Password</button><div class="form-addon">Semua admin otomatis logout setelah diganti.</div></div>
 <div class="form-group"><label class="form-label">NOMOR WHATSAPP ADMIN</label><input type="tel" class="form-input" id="admin-wa-input" maxlength="20"/><div class="form-addon">Tampil ke pembeli setelah pesanan disetujui</div></div>
 <div class="form-group"><label class="form-label">EMAIL NOTIFIKASI ADMIN</label><input type="email" class="form-input" id="admin-email-input" maxlength="100"/><button class="btn btn-secondary btn-sm" onclick="saveAdminContact()" >Simpan Kontak Admin</button><div class="form-addon">Dipakai untuk notifikasi email pesanan</div></div>
+<div class="form-group"><label class="form-label">ALAMAT SKRIP NOTIFIKASI</label><input type="url" class="form-input" id="notif-url" placeholder="https://script.google.com/macros/s/.../exec"/><button class="btn btn-secondary btn-sm" onclick="saveNotifUrl()">Simpan Alamat Skrip</button><div class="form-addon">Supaya email terkirim langsung saat ada kejadian</div></div>
 <div class="form-group"><label class="form-label">BATAS WAKTU BAYAR (jam)</label><input type="number" class="form-input" id="pay-hours" min="1" max="720"/><button class="btn btn-secondary btn-sm" onclick="savePayHours()">Simpan Batas Bayar</button></div>
 <div class="form-group"><label class="form-label">BACKGROUND / HEADER IMAGE (URL)</label><input type="text" class="form-input" id="bg-url" /><button class="btn btn-secondary btn-sm" onclick="saveBgUrl()" >Simpan Background</button></div>
 <div class="form-group"><label class="form-label">GAMBAR QRIS</label><input type="file" class="form-input" accept="image/*" data-image="qris-img,qris-preview"/><input type="hidden" id="qris-img"/><img class="preview" id="qris-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="qris-img,qris-preview">Kosongkan Gambar</button><label class="form-label">LINK PEMBAYARAN (opsional)</label><input type="url" class="form-input" id="qris-link" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveQris()" >Simpan QRIS</button></div><div class="form-group"><label class="form-label">GAMBAR DONASI</label><input type="file" class="form-input" accept="image/*" data-image="donate-img,donate-preview"/><input type="hidden" id="donate-img"/><img class="preview" id="donate-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="donate-img,donate-preview">Kosongkan Gambar</button><label class="form-label">LINK DONASI (opsional)</label><input type="url" class="form-input" id="donate-link-input" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveDonate()" >Simpan Donasi</button></div>
 </div>
   </div></div>
-  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div><a class="footer-email"></a></div></footer>
+  <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

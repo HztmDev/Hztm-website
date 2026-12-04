@@ -36,7 +36,6 @@ const HOME_DEFAULT = {
   subtitle: 'Horizon Z Teknologi Mandiri · Est. 2026',
   desc: 'Platform marketplace lokal komponen elektronika, IoT, dan alat rakitan. Pesan dengan mudah dan bayar lewat QRIS, khusus area Kecamatan Lawang, Kabupaten Malang.',
   tags: 'Elektronika, Internet of Things, Programming, Marketplace Lokal',
-  footerEmail: 'hztm2243@gmail.com',
   infos: [], contacts: [{ label: 'Email', value: 'hztm2243@gmail.com' }], links: [],
   founderName: '', founderBio: '', founderPhoto: ''
 };
@@ -51,6 +50,9 @@ let homeLoaded = false;
 let notifItems = [], seenKeys = new Set(), loadedFeeds = new Set();
 let map = null, marker = null, point = null;
 let reviews = [], myReviews = [], allReviews = [], posts = [];
+const loaded = {}; // data mana yang sudah datang dari server
+let authReady = false, adminFormsReady = false, shownRoute = '';
+const scrollPos = {};
 let detailId = null, detailPhotos = [], buyNow = null, isOwner = false, extraPhotos = [];
 
 // ── HELPERS ──────────────────────────────
@@ -83,8 +85,38 @@ function notify(msg, duration = 4500) {
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove('show'), duration);
 }
-const openModal = id => $(id)?.classList.add('open');
-const closeModal = id => $(id)?.classList.remove('open');
+// Jendela popup ikut riwayat browser, supaya tombol back HP menutupnya
+const anyModal = () => document.querySelector('.modal-overlay.open:not(#modal-setname)');
+function openModal(id) {
+  $(id)?.classList.add('open');
+  if (id !== 'modal-setname' && !history.state?.modal) history.pushState({ ...history.state, modal: true }, '');
+}
+function closeModal(id) {
+  const el = $(id);
+  if (!el?.classList.contains('open')) return;
+  el.classList.remove('open');
+  if (id !== 'modal-setname' && !anyModal() && history.state?.modal) history.back();
+}
+const loadingHtml = (n = 3) => '<div class="skeleton" aria-label="Memuat">' + '<i></i>'.repeat(n) + '</div>';
+const failHtml = '<div class="empty-state">Gagal memuat. Periksa koneksi lalu muat ulang halaman.</div>';
+
+// Tombol terkunci dan bertuliskan proses sampai selesai
+async function busy(btn, label, work) {
+  if (!btn || btn.disabled) return work && !btn ? work() : undefined;
+  const old = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = label;
+  try { return await work(); }
+  finally { btn.disabled = false; btn.innerHTML = old; }
+}
+const withBusy = (fn, label) => (...args) =>
+  busy(window.event?.target?.closest?.('button'), label, () => fn(...args));
+
+// Minta skrip email mengecek sekarang juga. Kalau gagal, cek berkala tetap jalan.
+function pingNotif() {
+  const url = String(SETTINGS.notifUrl || '');
+  if (url.startsWith('https://script.google.com/')) fetch(url, { method: 'POST', mode: 'no-cors', keepalive: true }).catch(() => {});
+}
 async function attempt(fn, ok, fail = 'Gagal menyimpan.') {
   try { await fn(); if (ok) notify('✓ ' + ok); return true; }
   catch (e) { console.error(e); notify('✗ ' + fail); return false; }
@@ -116,54 +148,89 @@ function readImage(file, max = 800, keepSharp = false) {
 
 // ── INIT ─────────────────────────────────
 function init() {
-  listenPublic();
-  renderCart();
+  history.scrollRestoration = 'manual';
+  if (history.state?.modal) history.replaceState({ ...history.state, modal: false }, '');
+  listenCore();
+  renderCart(); renderNotifications();
+  showRoute();
+  window.addEventListener('popstate', () => { hideOverlays(); showRoute(); });
   onAuthStateChanged(auth, async user => {
     stopUser();
     currentUser = user;
     userProfile = null;
-    if (user) {
-      await loadOrCreateUserProfile(user);
-      listenUser();
-      await checkAdminSession();
+    try {
+      if (user) {
+        await loadOrCreateUserProfile(user);
+        listenUser();
+        await checkAdminSession();
+      }
+    } finally {
+      authReady = true;
+      renderNavUser();
+      showRoute(true);
     }
-    renderNavUser();
   });
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
-    if (el) ACTIONS[el.dataset.act]?.(el.dataset.id, el);
+    if (el) runAction(el);
     for (const [panel, opener] of [['user-dropdown', 'nav-user-area'], ['notif-panel', 'nav-bell']]) {
       if (!$(panel).contains(e.target) && !$(opener).contains(e.target)) $(panel).style.display = 'none';
     }
   });
   document.querySelectorAll('.modal-overlay').forEach(o =>
-    o.addEventListener('click', e => { if (e.target === o) o.classList.remove('open'); }));
+    o.addEventListener('click', e => { if (e.target === o) closeModal(o.id); }));
 }
 
-function listenPublic() {
-  const watch = (name, cb) => onSnapshot(doc(db, 'settings', name),
-    s => cb(s.exists() ? s.data() : {}), e => console.error(e));
-  watch('main', d => { SETTINGS = d; applyBg(); renderPayment(); renderMyOrders(); renderAdminOrders(); });
-  watch('home', d => {
+// Dimuat untuk semua halaman: pengaturan dan teks beranda saja
+function listenCore() {
+  onSnapshot(doc(db, 'settings', 'main'), s => {
+    SETTINGS = s.exists() ? s.data() : {}; applyBg(); renderPayment(); renderMyOrders(); renderAdminOrders();
+  }, e => console.error(e));
+  onSnapshot(doc(db, 'settings', 'home'), s => {
+    // saat offline jangan tampilkan teks bawaan, biarkan tetap "memuat"
+    if (!s.exists() && s.metadata.fromCache) return;
     const first = !homeLoaded;
-    HOME = { ...HOME_DEFAULT, ...d }; homeLoaded = true; renderHome();
-    if (first && isAdmin) fillAdminForms();
+    HOME = { ...HOME_DEFAULT, ...(s.exists() ? s.data() : {}) }; homeLoaded = true; renderHome();
+    $('hero').classList.remove('loading');
+    if (first && isAdmin && shownRoute === 'admin') fillAdminForms();
+  }, e => {
+    console.error(e);
+    $('hero').classList.remove('loading');
+    $('home-desc').textContent = 'Gagal memuat. Periksa koneksi lalu muat ulang halaman.';
   });
-  watch('qris', d => { QRIS = d; renderPayment(); renderMyOrders(); });
-  watch('donate', d => { DONATE = d; renderPayment(); });
-  onSnapshot(query(collection(db, 'products'), orderBy('codeNum', 'asc')), s => {
-    allProducts = rows(s);
-    renderProducts(); renderCart(); renderAdminProducts(); renderAdminOrders();
-  }, e => console.error(e));
-  onSnapshot(query(collection(db, 'questions'), where('published', '==', true)),
-    s => renderQAPublic(rows(s).filter(q => q.answer).sort(byTime)), e => console.error(e));
-  onSnapshot(query(collection(db, 'reviews'), where('hidden', '==', false)), s => {
-    reviews = rows(s); renderProducts(); renderReviews();
-  }, e => console.error(e));
-  onSnapshot(query(collection(db, 'posts'), orderBy('time', 'desc')),
-    s => { posts = rows(s); renderPosts(); }, e => console.error(e));
-  renderHome();
 }
+
+// Sumber data lain dimuat saat halaman yang butuh pertama kali dibuka
+const SOURCES = {
+  qa: [() => query(collection(db, 'questions'), where('published', '==', true)),
+    s => renderQAPublic(rows(s).filter(q => q.answer).sort(byTime)), ['qa-public-list']],
+  products: [() => query(collection(db, 'products'), orderBy('codeNum', 'asc')), s => {
+    allProducts = rows(s);
+    renderProducts(); renderCart(); renderAdminProducts(); renderAdminOrders(); renderMyOrders();
+    if (isAdmin) { renderAdminReviews(); generateNextCode(); }
+  }, ['product-list']],
+  reviews: [() => query(collection(db, 'reviews'), where('hidden', '==', false)),
+    s => { reviews = rows(s); renderProducts(); renderReviews(); }, ['review-list']],
+  posts: [() => query(collection(db, 'posts'), orderBy('time', 'desc')),
+    s => { posts = rows(s); renderPosts(); }, ['post-list']],
+  qris: [() => doc(db, 'settings', 'qris'), s => { QRIS = s.exists() ? s.data() : {}; renderMyOrders(); }, []],
+  donate: [() => doc(db, 'settings', 'donate'), s => { DONATE = s.exists() ? s.data() : {}; renderPayment(); }, []]
+};
+const started = new Set();
+function need(...names) {
+  for (const name of names) {
+    if (started.has(name)) continue;
+    started.add(name);
+    const [ref, render, boxes] = SOURCES[name];
+    boxes.forEach(id => { $(id).innerHTML = loadingHtml(); });
+    onSnapshot(ref(), s => { loaded[name] = true; render(s); },
+      e => { console.error(e); boxes.forEach(id => { $(id).innerHTML = failHtml; }); });
+  }
+}
+const PAGE_DATA = {
+  home: ['qa'], marketplace: ['products', 'reviews'], detail: ['products', 'reviews'], keranjang: ['products'],
+  order: ['products'], pesanan: ['products', 'qris'], feed: ['posts'], donasi: ['donate'], admin: ['products']
+};
 
 // ── BERANDA ──────────────────────────────
 function applyBg() {
@@ -201,10 +268,6 @@ function renderHome() {
   section('home-founder', HOME.founderName || HOME.founderBio || photo
     ? `${photo ? `<img src="${esc(photo)}" alt="Foto pendiri"/>` : ''}
        <div><h3>${esc(HOME.founderName)}</h3><p>${esc(HOME.founderBio)}</p></div>` : '');
-  document.querySelectorAll('.footer-email').forEach(a => {
-    a.textContent = HOME.footerEmail || '';
-    a.href = 'mailto:' + (HOME.footerEmail || '');
-  });
 }
 
 function renderQAPublic(list) {
@@ -225,11 +288,11 @@ function payBlock(data, name, linkLabel) {
   return html ? `<div class="pay-block">${html}</div>` : '';
 }
 function renderPayment() {
-  $('donate-content').innerHTML =
+  $('donate-content').innerHTML = !loaded.donate ? loadingHtml(2) :
     payBlock({ img: DONATE.img, link: DONATE.link ?? SETTINGS.donateUrl }, 'donasi-hztm', 'Donasi Sekarang')
     || '<p class="note">Donasi belum tersedia.</p>';
 }
-const qrisHtml = () => payBlock(QRIS, 'qris-hztm', 'Bayar lewat Link')
+const qrisHtml = () => !loaded.qris ? loadingHtml(2) : payBlock(QRIS, 'qris-hztm', 'Bayar lewat Link')
   || '<p class="note">QRIS belum tersedia. Silakan hubungi kontak resmi di beranda.</p>';
 
 // ── AKUN ─────────────────────────────────
@@ -312,7 +375,6 @@ async function deleteAccount() {
     await deleteDoc(doc(db, 'users', currentUser.uid));
     stopUser();
     await deleteUser(currentUser);
-    closeModal('modal-delete-account');
     showPage('home');
   }, 'Akun berhasil dihapus.', 'Gagal hapus akun. Coba login ulang lalu hapus lagi.');
 }
@@ -322,7 +384,7 @@ function listenUser() {
   const uid = currentUser.uid;
   userSubs = [
     onSnapshot(query(collection(db, 'orders'), where('uid', '==', uid)), s => {
-      myOrders = rows(s).sort(byTime);
+      myOrders = rows(s).sort(byTime); loaded.myOrders = true;
       renderMyOrders(); buildNotifications('myOrders');
     }, e => console.error(e)),
     onSnapshot(query(collection(db, 'questions'), where('uid', '==', uid)), s => {
@@ -338,6 +400,7 @@ function listenUser() {
 function stopUser() {
   stopAdmin();
   userSubs.forEach(u => u()); userSubs = [];
+  loaded.myOrders = false;
   myOrders = []; myQuestions = []; myReviews = []; notifItems = []; isOwner = false; renderPosts();
   seenKeys = new Set(); loadedFeeds = new Set();
   renderNotifications(); renderMyOrders(); renderMyQuestions();
@@ -390,22 +453,68 @@ async function openNotifications() {
 }
 
 // ── NAVIGASI ─────────────────────────────
-function showPage(name) {
-  if ((name === 'pesanan' || name === 'order') && !currentUser) { openModal('modal-login'); return; }
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.page === name));
-  $('page-' + name)?.classList.add('active');
+// Tiap halaman punya alamat (#marketplace, #barang/ID) supaya tombol back HP bekerja
+const PAGES = ['home', 'marketplace', 'detail', 'keranjang', 'order', 'pesanan', 'feed', 'bantuan', 'donasi', 'admin'];
+const NEEDS_LOGIN = ['pesanan', 'order'];
+const routeKey = name => name === 'detail' ? 'barang/' + detailId : name;
+const routeUrl = name => name === 'home' ? location.pathname + location.search : '#' + routeKey(name);
+
+function hideOverlays() {
+  document.querySelectorAll('.modal-overlay.open:not(#modal-setname)').forEach(m => m.classList.remove('open'));
   $('user-dropdown').style.display = 'none';
   $('notif-panel').style.display = 'none';
-  window.scrollTo(0, 0);
-  if (name === 'order') initOrderPage();
-  if (name === 'admin') {
-    $('admin-need-login').style.display = currentUser ? 'none' : 'block';
-    $('admin-login-wrap').style.display = currentUser && !isAdmin ? 'block' : 'none';
-    $('admin-panel-wrap').style.display = isAdmin ? 'block' : 'none';
-    $('admin-login-name').textContent = userProfile?.displayName || '';
-    if (isAdmin) fillAdminForms();
+}
+
+function showPage(name, { replace = false } = {}) {
+  if (NEEDS_LOGIN.includes(name) && authReady && !currentUser) { openModal('modal-login'); return; }
+  const wasModal = history.state?.modal;
+  hideOverlays();
+  const n = history.state?.n || 0;
+  if (routeKey(name) === shownRoute) {
+    if (wasModal) history.replaceState({ n }, '', routeUrl(name));
+  } else if (replace || wasModal) history.replaceState({ n }, '', routeUrl(name));
+  else history.pushState({ n: n + 1 }, '', routeUrl(name));
+  delete scrollPos[routeKey(name)];
+  renderPage(name);
+}
+
+// Baca alamat sekarang (dibuka pertama kali, muat ulang, atau tombol back)
+function showRoute(force) {
+  const [first, id] = location.hash.slice(1).split('/');
+  let name = PAGES.includes(first) ? first : 'home';
+  if (first === 'barang' && id) {
+    name = 'detail';
+    if (detailId !== id) loadDetail(id);
   }
+  if (name === 'detail' && !detailId) name = 'marketplace';
+  if (NEEDS_LOGIN.includes(name) && authReady && !currentUser) {
+    name = 'home';
+    history.replaceState({ n: history.state?.n || 0 }, '', routeUrl(name));
+  }
+  if (force || routeKey(name) !== shownRoute) renderPage(name);
+}
+
+function renderPage(name) {
+  const key = routeKey(name), moved = key !== shownRoute;
+  if (moved && shownRoute) scrollPos[shownRoute] = window.scrollY;
+  shownRoute = key;
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.page === name));
+  need(...(PAGE_DATA[name] || []));
+  if (name === 'detail') { renderDetail(); renderReviews(); }
+  if (name === 'pesanan') renderMyOrders();
+  if (name === 'donasi') renderPayment();
+  if (name === 'order') initOrderPage();
+  if (name === 'admin') renderAdminGate(moved);
+  if (moved) window.scrollTo(0, scrollPos[key] || 0);
+}
+
+function renderAdminGate(refill) {
+  $('admin-need-login').style.display = authReady && !currentUser ? 'block' : 'none';
+  $('admin-login-wrap').style.display = currentUser && !isAdmin ? 'block' : 'none';
+  $('admin-panel-wrap').style.display = isAdmin ? 'block' : 'none';
+  $('admin-login-name').textContent = userProfile?.displayName || '';
+  if (isAdmin && (refill || !adminFormsReady)) fillAdminForms();
 }
 
 // ── PRODUK ───────────────────────────────
@@ -417,6 +526,7 @@ function rating(id) {
 const stars = n => '★★★★★'.slice(0, Math.round(n)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(n));
 
 function renderProducts() {
+  if (!loaded.products) return;
   const cats = [...new Set(allProducts.map(p => (p.category || '').trim()).filter(Boolean))].sort();
   const select = $('filter-category'), chosen = select.value;
   select.innerHTML = '<option value="">Semua kategori</option>' + cats.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
@@ -434,7 +544,7 @@ function renderProducts() {
       <div class="product-body">
         <div class="product-code">${esc([p.brand, p.category].filter(Boolean).join(' · ') || p.code)}</div>
         <button class="product-name link-button">${esc(p.name)}</button>
-        <div class="stars">${rt ? `${stars(rt.avg)} <small>(${rt.count})</small>` : '<small>Belum ada ulasan</small>'}</div>
+        <div class="stars">${rt ? `${stars(rt.avg)} <small>(${rt.count})</small>` : `<small>${loaded.reviews ? 'Belum ada ulasan' : '&nbsp;'}</small>`}</div>
         <div class="product-footer">
           <div class="product-price">${formatRp(p.price)}</div>
           <span class="product-stock ${habis ? 'stock-empty' : 'stock-available'}">${habis ? 'HABIS' : 'STOK ' + Number(p.stockQty)}</span>
@@ -446,10 +556,13 @@ function renderProducts() {
 }
 
 // ── DETAIL BARANG ────────────────────────
-async function openDetail(id) {
+function openDetail(id) {
+  loadDetail(id);
+  showPage('detail');
+}
+async function loadDetail(id) {
   detailId = id; detailPhotos = [];
   $('detail-qty').value = 1;
-  showPage('detail');
   renderDetail(true); renderReviews();
   const snap = await getDocs(collection(db, 'products', id, 'photos')).catch(() => null);
   if (!snap || detailId !== id) return;
@@ -462,6 +575,7 @@ function renderDetail(force) {
   const p = product(detailId);
   $('detail-content').hidden = !p;
   $('detail-missing').hidden = !!p;
+  $('detail-missing').textContent = loaded.products ? 'Barang tidak ditemukan.' : 'Memuat...';
   if (!p) return;
   const photos = [p.img, ...detailPhotos].filter(safeImg);
   const key = detailId + photos.join('|');
@@ -477,7 +591,7 @@ function renderDetail(force) {
   const stock = Number(p.stockQty) || 0, rt = rating(p.id);
   $('detail-name').textContent = p.name;
   $('detail-price').textContent = formatRp(p.price);
-  $('detail-rating').textContent = rt ? `${stars(rt.avg)} ${rt.avg.toFixed(1)} dari ${rt.count} ulasan` : 'Belum ada ulasan';
+  $('detail-rating').textContent = rt ? `${stars(rt.avg)} ${rt.avg.toFixed(1)} dari ${rt.count} ulasan` : loaded.reviews ? 'Belum ada ulasan' : '';
   $('detail-specs').innerHTML = [['Kode', p.code], ['Merek', p.brand], ['Kategori', p.category], ['Kondisi', p.condition],
     ['Stok', stock > 0 ? stock : 'Habis']].filter(x => x[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
   $('detail-desc').textContent = p.desc || 'Belum ada deskripsi.';
@@ -501,7 +615,7 @@ const orderItems = () => itemsFrom(buyNow ? { [buyNow.id]: buyNow.qty } : cart);
 
 // ── ULASAN ───────────────────────────────
 function renderReviews() {
-  if (!detailId) return;
+  if (!detailId || !loaded.reviews) return;
   const list = reviews.filter(v => v.productId === detailId).sort(byTime);
   $('review-list').innerHTML = list.length ? list.map(v => `
     <div class="qa-item"><div class="stars">${stars(v.rating)}</div><div class="qa-q">${esc(v.name)}<small class="qa-author">${dateStr(v.time)}</small></div>
@@ -556,6 +670,7 @@ function youtubeId(url) {
 let shownPosts = '';
 function renderPosts() {
   $('post-form').hidden = !isOwner;
+  if (!loaded.posts) return;
   const key = JSON.stringify([isOwner, posts.map(p => [p.id, p.title, p.desc, p.videoId])]);
   if (key === shownPosts) return; // video yang sedang diputar tidak dimuat ulang
   shownPosts = key;
@@ -599,7 +714,8 @@ const cartTotal = items => items.reduce((s, i) => s + i.price * i.qty, 0);
 
 function renderCart() {
   const items = cartItems();
-  const count = items.reduce((s, i) => s + i.qty, 0);
+  const count = loaded.products ? items.reduce((s, i) => s + i.qty, 0)
+    : Object.values(cart).reduce((s, q) => s + (Number(q) || 0), 0);
   $('cart-count').textContent = count;
   $('cart-count').hidden = !count;
   $('cart-list').innerHTML = items.length ? items.map(i => `
@@ -609,7 +725,7 @@ function renderCart() {
       <div class="subtotal-price">${formatRp(i.price * i.qty)}</div>
       ${button('cart-remove', i.productId, 'Hapus', 'btn-cancel-order')}
     </div>`).join('') + `<div class="cart-total"><span>Total</span><span class="subtotal-price">${formatRp(cartTotal(items))}</span></div>`
-    : '<div class="empty-state">Keranjang masih kosong.</div>';
+    : !loaded.products && count ? loadingHtml(2) : '<div class="empty-state">Keranjang masih kosong.</div>';
   $('btn-checkout').hidden = !items.length;
   renderSummary();
 }
@@ -642,9 +758,23 @@ function setPoint(lat, lng, move) {
   if (move) map.setView([lat, lng], 17);
   $('map-status').textContent = `Titik ditandai (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
 }
-function initOrderPage() {
+let leafletLoading = null;
+function loadLeaflet() {
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.';
+  return leafletLoading ||= new Promise((resolve, reject) => {
+    const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: base + 'css' });
+    const script = Object.assign(document.createElement('script'), { src: base + 'js', onload: resolve });
+    script.onerror = () => { leafletLoading = null; script.remove(); reject(new Error('peta')); };
+    document.head.append(css, script);
+  });
+}
+async function initOrderPage() {
   renderSummary();
-  if (!window.L) { $('map-status').textContent = 'Peta gagal dimuat. Muat ulang halaman.'; return; }
+  if (!window.L) {
+    $('map-status').textContent = 'Memuat peta...';
+    try { await loadLeaflet(); } catch { $('map-status').textContent = 'Peta gagal dimuat. Muat ulang halaman.'; return; }
+    if (!point) $('map-status').textContent = 'Belum ada titik.';
+  }
   if (!map) {
     map = window.L.map('order-map').setView(LAWANG, 14);
     window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -672,8 +802,6 @@ async function submitOrder() {
   if (!/^(\+62|62|0)\d{8,13}$/.test(wa)) return notify('⚠ Isi nomor WhatsApp yang benar.');
   if (!address) return notify('⚠ Alamat wajib diisi.');
   if (!point) return notify('⚠ Tandai titik rumah di peta.');
-  const btn = $('btn-submit-order');
-  btn.disabled = true;
   await attempt(async () => {
     await addDoc(collection(db, 'orders'), {
       uid: currentUser.uid, email: currentUser.email, userName: userProfile?.displayName || 'User',
@@ -688,9 +816,9 @@ async function submitOrder() {
     ['order-wa', 'order-address', 'order-rtrw', 'order-patokan', 'order-note'].forEach(id => { $(id).value = ''; });
     marker?.remove(); marker = null; point = null;
     $('map-status').textContent = 'Belum ada titik.';
-    showPage('pesanan');
-  }, 'Pesanan terkirim. Silakan bayar lewat QRIS.', 'Gagal mengirim pesanan. Coba lagi.');
-  btn.disabled = false;
+    showPage('pesanan', { replace: true });
+    pingNotif();
+  }, 'Pesanan terkirim. Silakan bayar lewat QRIS. Cek juga email (folder Spam).', 'Gagal mengirim pesanan. Coba lagi.');
 }
 
 // ── PESANAN SAYA ─────────────────────────
@@ -700,7 +828,10 @@ const payDeadline = o => millis(o.time) + payHours() * 3600000;
 const expired = o => o.status === 'baru' && millis(o.time) > 0 && Date.now() > payDeadline(o);
 function renderMyOrders() {
   const box = $('pesanan-list');
-  if (!myOrders.length) { box.innerHTML = '<div class="empty-state">Belum ada pesanan.</div>'; return; }
+  if (!myOrders.length) {
+    box.innerHTML = !authReady || (currentUser && !loaded.myOrders) ? loadingHtml() : '<div class="empty-state">Belum ada pesanan.</div>';
+    return;
+  }
   // simpan teks alamat yang sedang diketik
   const typing = {};
   box.querySelectorAll('input[id^="edit-addr-"]').forEach(i => { if (i.value !== i.defaultValue) typing[i.id] = i.value; });
@@ -738,7 +869,7 @@ function renderMyOrders() {
 async function saveEditAddress(id) {
   const text = val('edit-addr-' + id);
   if (!text) return notify('⚠ Alamat wajib diisi.');
-  await attempt(() => updateDoc(doc(db, 'orders', id), { address: `${text}, ${AREA}`, ...buyerStamp() }), 'Alamat diperbarui.', 'Gagal memperbarui alamat.');
+  if (await attempt(() => updateDoc(doc(db, 'orders', id), { address: `${text}, ${AREA}`, ...buyerStamp() }), 'Alamat diperbarui.', 'Gagal memperbarui alamat.')) pingNotif();
 }
 function askCancel(id) {
   $('cancel-order-id').value = id;
@@ -751,9 +882,13 @@ async function submitCancelRequest() {
   await attempt(async () => {
     await updateDoc(doc(db, 'orders', $('cancel-order-id').value), { cancelRequest: true, cancelReason: reason, ...buyerStamp() });
     closeModal('modal-cancel-order');
+    pingNotif();
   }, 'Permintaan pembatalan dikirim.', 'Gagal mengajukan pembatalan.');
 }
-const buyerDone = id => attempt(() => updateDoc(doc(db, 'orders', id), { userConfirmDone: true, ...buyerStamp() }), 'Konfirmasi terkirim.');
+const buyerDone = id => attempt(async () => {
+  await updateDoc(doc(db, 'orders', id), { userConfirmDone: true, ...buyerStamp() });
+  pingNotif();
+}, 'Konfirmasi terkirim.');
 
 // ── BANTUAN ──────────────────────────────
 async function submitQuestion() {
@@ -761,16 +896,14 @@ async function submitQuestion() {
   if (!userProfile?.displayName) return openModal('modal-setname');
   const question = val('qa-question');
   if (!question) return notify('⚠ Pertanyaan tidak boleh kosong.');
-  const btn = $('btn-submit-qa');
-  btn.disabled = true;
   await attempt(async () => {
     await addDoc(collection(db, 'questions'), {
       uid: currentUser.uid, name: userProfile.displayName, question,
       answer: null, adminName: null, published: false, time: serverTimestamp()
     });
     $('qa-question').value = '';
+    pingNotif();
   }, 'Pertanyaan terkirim!', 'Gagal mengirim pertanyaan.');
-  btn.disabled = false;
 }
 function renderMyQuestions() {
   $('my-questions').innerHTML = myQuestions.map(q => `
@@ -817,10 +950,10 @@ function startAdmin() {
       s => { allReviews = rows(s); renderAdminReviews(); }, e => console.error(e))
   ];
   renderAdminProducts();
-  if ($('page-admin').classList.contains('active')) showPage('admin');
+  if (shownRoute === 'admin') renderAdminGate();
 }
 function stopAdmin() {
-  isAdmin = false;
+  isAdmin = false; adminFormsReady = false;
   adminSubs.forEach(u => u()); adminSubs = [];
   adminOrders = []; adminQuestions = []; allReviews = [];
   loadedFeeds.delete('adminOrders'); loadedFeeds.delete('adminQuestions');
@@ -831,6 +964,7 @@ async function adminLogout() {
   stopAdmin();
   buildNotifications('myOrders');
   showPage('admin');
+  renderAdminGate();
   notify('✓ Keluar dari mode admin.');
 }
 function switchAdminTab(name) {
@@ -909,7 +1043,7 @@ async function changeOrder(id, status, extra = {}) {
   });
 }
 async function orderAction(id, status, message, extra) {
-  try { await changeOrder(id, status, extra); notify('✓ ' + message); }
+  try { await changeOrder(id, status, extra); pingNotif(); notify('✓ ' + message); }
   catch (e) { console.error(e); notify('✗ ' + (e.message || 'Gagal memperbarui pesanan.')); }
 }
 async function approveOrder(id) {
@@ -945,12 +1079,11 @@ async function saveProduct() {
   const name = val('p-name'), price = parseInt($('p-price').value) || 0;
   const stockQty = parseInt($('p-stock-qty').value) || 0, desc = val('p-desc'), img = $('p-img-data').value;
   const info = { brand: val('p-brand'), category: val('p-category'), condition: $('p-condition').value };
+  if (!loaded.products) return notify('⚠ Daftar produk masih dimuat, tunggu sebentar.');
   if (!name) return notify('⚠ Nama produk wajib diisi.');
   if (price <= 0) return notify('⚠ Harga wajib diisi.');
   if (stockQty < 0) return notify('⚠ Stok tidak boleh minus.');
   if (photosLoading) return notify('⚠ Foto masih dimuat, tunggu sebentar.');
-  const btn = $('btn-save-product');
-  btn.disabled = true;
   await attempt(async () => {
     let pid = id;
     if (id) await updateDoc(doc(db, 'products', id), { name, price, stockQty, desc, ...info, ...(img ? { img } : {}) });
@@ -965,7 +1098,6 @@ async function saveProduct() {
     for (const d of old.docs) if (Number(d.id) >= extraPhotos.length || String(Number(d.id)) !== d.id) await deleteDoc(doc(db, 'products', pid, 'photos', d.id));
     cancelEdit();
   }, 'Produk disimpan.', 'Gagal menyimpan produk.');
-  btn.disabled = false;
 }
 let photosLoading = false;
 function renderExtraPhotos() {
@@ -1053,6 +1185,7 @@ async function submitAnswer() {
       published: old?.answer ? !!old.published : true
     });
     closeModal('modal-overlay');
+    pingNotif();
   }, 'Jawaban disimpan.');
 }
 const togglePublish = id => attempt(() => updateDoc(doc(db, 'questions', id),
@@ -1060,7 +1193,7 @@ const togglePublish = id => attempt(() => updateDoc(doc(db, 'questions', id),
 const deleteQuestion = id => confirm('Hapus pertanyaan ini?') && attempt(() => deleteDoc(doc(db, 'questions', id)), 'Pertanyaan dihapus.');
 
 // ── ADMIN: ISI BERANDA & PENGATURAN ──────
-const HOME_FIELDS = ['title', 'highlight', 'subtitle', 'desc', 'tags', 'footerEmail', 'founderName', 'founderBio'];
+const HOME_FIELDS = ['title', 'highlight', 'subtitle', 'desc', 'tags', 'founderName', 'founderBio'];
 const LISTS = { infos: ['Judul', 'Isi informasi'], contacts: ['Nama (mis. WhatsApp)', 'Nomor, email, atau link'], links: ['Nama link', 'https://...'] };
 
 function addRow(list, a = '', b = '') {
@@ -1084,6 +1217,13 @@ function showPreview(id, src) {
 
 // Diisi saat panel dibuka; tidak menimpa ketikan saat data lain berubah
 async function fillAdminForms() {
+  adminFormsReady = false;
+  if (!homeLoaded) return;
+  let qris, donate, main;
+  try {
+    [qris, donate, main] = (await Promise.all(['qris', 'donate', 'main'].map(n => getDoc(doc(db, 'settings', n)))))
+      .map(s => s.exists() ? s.data() : {});
+  } catch { return notify('✗ Pengaturan gagal dimuat. Buka halaman Admin lagi.'); }
   HOME_FIELDS.forEach(f => { $('home-f-' + f).value = HOME[f] || ''; });
   Object.keys(LISTS).forEach(list => {
     $('rows-' + list).innerHTML = '';
@@ -1091,22 +1231,24 @@ async function fillAdminForms() {
   });
   $('home-f-founderPhoto').value = HOME.founderPhoto || '';
   showPreview('founder-preview', HOME.founderPhoto);
-  $('bg-url').value = SETTINGS.bgUrl || '';
-  $('pay-hours').value = payHours();
-  $('qris-link').value = QRIS.link || '';
-  $('qris-img').value = QRIS.img || '';
-  showPreview('qris-preview', QRIS.img);
-  $('donate-link-input').value = DONATE.link ?? SETTINGS.donateUrl ?? '';
-  $('donate-img').value = DONATE.img || '';
-  showPreview('donate-preview', DONATE.img);
+  $('bg-url').value = main.bgUrl || '';
+  $('notif-url').value = main.notifUrl || '';
+  $('pay-hours').value = Number(main.payHours) || 48;
+  $('qris-link').value = qris.link || '';
+  $('qris-img').value = qris.img || '';
+  showPreview('qris-preview', qris.img);
+  $('donate-link-input').value = donate.link ?? main.donateUrl ?? '';
+  $('donate-img').value = donate.img || '';
+  showPreview('donate-preview', donate.img);
   const snap = await getDoc(doc(db, 'private', 'config')).catch(() => null);
   const cfg = snap?.exists() ? snap.data() : {};
   $('admin-wa-input').value = cfg.adminWa ?? SETTINGS.adminWa ?? '';
   $('admin-email-input').value = cfg.adminEmail ?? 'hztm2243@gmail.com';
+  adminFormsReady = true;
 }
 
 async function saveHome() {
-  if (!homeLoaded) return notify('⚠ Isi beranda belum termuat. Muat ulang halaman.');
+  if (!adminFormsReady) return formsNotReady();
   const data = {};
   HOME_FIELDS.forEach(f => { data[f] = val('home-f-' + f); });
   Object.keys(LISTS).forEach(list => { data[list] = readRows(list); });
@@ -1125,6 +1267,7 @@ async function changePassword() {
   notify('✓ Password diubah. Semua admin telah di-logout.');
 }
 async function saveAdminContact() {
+  if (!adminFormsReady) return formsNotReady();
   const adminWa = val('admin-wa-input'), adminEmail = val('admin-email-input');
   await attempt(async () => {
     await setDoc(doc(db, 'private', 'config'), { adminWa, adminEmail });
@@ -1138,8 +1281,15 @@ async function savePayHours() {
   await attempt(() => setDoc(doc(db, 'settings', 'main'), { payHours }, { merge: true }), 'Batas bayar disimpan.');
 }
 const saveBgUrl = () => attempt(() => setDoc(doc(db, 'settings', 'main'), { bgUrl: val('bg-url') }, { merge: true }), 'Background diperbarui.');
-const saveQris = () => attempt(() => setDoc(doc(db, 'settings', 'qris'), { img: $('qris-img').value, link: val('qris-link') }), 'QRIS disimpan.');
-const saveDonate = () => attempt(() => setDoc(doc(db, 'settings', 'donate'), { img: $('donate-img').value, link: val('donate-link-input') }), 'Donasi disimpan.');
+const formsNotReady = () => notify('⚠ Formulir masih dimuat, tunggu sebentar.');
+async function saveNotifUrl() {
+  const notifUrl = val('notif-url');
+  if (!adminFormsReady) return formsNotReady();
+  if (notifUrl && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(notifUrl)) return notify('⚠ Alamat harus dari script.google.com dan berakhiran /exec.');
+  await attempt(() => setDoc(doc(db, 'settings', 'main'), { notifUrl }, { merge: true }), 'Alamat skrip disimpan.');
+}
+const saveQris = () => !adminFormsReady ? formsNotReady() : attempt(() => setDoc(doc(db, 'settings', 'qris'), { img: $('qris-img').value, link: val('qris-link') }), 'QRIS disimpan.');
+const saveDonate = () => !adminFormsReady ? formsNotReady() : attempt(() => setDoc(doc(db, 'settings', 'donate'), { img: $('donate-img').value, link: val('donate-link-input') }), 'Donasi disimpan.');
 
 async function pickImage(input) {
   const file = input.files[0];
@@ -1173,6 +1323,22 @@ const ACTIONS = {
   'remove-row': (_, el) => el.closest('.edit-row').remove(),
   'add-row': addRow, 'clear-image': clearImage, goto: page => showPage(page)
 };
+const BUSY = {
+  'save-address': 'Menyimpan...', 'buyer-done': 'Mengirim...', approve: 'Memproses...', ship: 'Memproses...',
+  finish: 'Memproses...', cancel: 'Membatalkan...', 'delete-order': 'Menghapus...', 'delete-product': 'Menghapus...',
+  'delete-question': 'Menghapus...', 'review-delete': 'Menghapus...', 'post-delete': 'Menghapus...',
+  'review-hide': 'Menyimpan...', publish: 'Menyimpan...'
+};
+function runAction(el) {
+  const { act, id } = el.dataset;
+  if (!BUSY[act]) return ACTIONS[act]?.(id, el);
+  if (el.disabled) return;
+  const old = el.innerHTML, result = ACTIONS[act]?.(id, el);
+  if (!result?.then) return;
+  el.disabled = true;
+  el.textContent = BUSY[act];
+  result.finally(() => { el.disabled = false; el.innerHTML = old; });
+}
 document.addEventListener('change', e => {
   if (e.target.dataset.image) pickImage(e.target);
   if (e.target.id === 'p-extra-input') pickExtraPhotos(e.target);
@@ -1184,13 +1350,21 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => { if (e.target.id === 'search-product') renderProducts(); });
 
 Object.assign(window, {
-  detailAddCart, buyNowDetail, submitReview, submitPost, savePayHours,
+  detailAddCart, buyNowDetail,
   checkoutCart: () => { buyNow = null; showPage('order'); },
-  backFromOrder: () => (buyNow ? showPage('detail') : showPage('keranjang')),
-  showPage, openModal, closeModal, loginGoogle, logoutUser, confirmDeleteAccount, deleteAccount,
-  saveDisplayName, toggleDropdown: () => toggle('user-dropdown'), openNotifications,
-  useMyLocation, submitOrder, submitCancelRequest, submitQuestion, submitAnswer,
-  adminLogin, adminLogout, switchAdminTab, saveProduct, cancelEdit,
-  saveHome, changePassword, saveAdminContact, saveBgUrl, saveQris, saveDonate
+  backFromOrder: () => (history.state?.n ? history.back() : showPage(buyNow ? 'detail' : 'keranjang')),
+  showPage, openModal, closeModal, confirmDeleteAccount,
+  toggleDropdown: () => toggle('user-dropdown'), openNotifications,
+  useMyLocation, switchAdminTab, cancelEdit,
+  loginGoogle: withBusy(loginGoogle, 'Membuka...'),
+  logoutUser: withBusy(logoutUser, 'Keluar...'),
+  deleteAccount: withBusy(deleteAccount, 'Menghapus...'),
+  adminLogin: withBusy(adminLogin, 'Memeriksa...'),
+  adminLogout: withBusy(adminLogout, 'Keluar...'),
+  ...Object.fromEntries(Object.entries({ submitOrder, submitQuestion, submitReview, submitAnswer, submitCancelRequest, submitPost })
+    .map(([name, fn]) => [name, withBusy(fn, 'Mengirim...')])),
+  ...Object.fromEntries(Object.entries({ saveDisplayName, saveProduct, saveHome, changePassword, saveAdminContact,
+    saveNotifUrl, savePayHours, saveBgUrl, saveQris, saveDonate })
+    .map(([name, fn]) => [name, withBusy(fn, 'Menyimpan...')]))
 });
 init();
