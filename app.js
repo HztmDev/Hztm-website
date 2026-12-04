@@ -1,4 +1,4 @@
-/* HZTM — Horizon Zetta Teknologi Mandiri */
+/* HZTM — Horizon Z Teknologi Mandiri */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-app.js";
 import {
   getFirestore, collection, doc, addDoc, setDoc, getDoc, updateDoc, deleteDoc, deleteField,
@@ -33,7 +33,7 @@ const STATUS = {
 // Isi awal beranda. Setelah disimpan dari panel admin, yang dipakai data dari Firestore.
 const HOME_DEFAULT = {
   title: 'HZTM', highlight: 'TEKNOLOGI',
-  subtitle: 'Horizon Zetta Teknologi Mandiri · Est. 2026',
+  subtitle: 'Horizon Z Teknologi Mandiri · Est. 2026',
   desc: 'Platform marketplace lokal komponen elektronika, IoT, dan alat rakitan. Pesan dengan mudah dan bayar lewat QRIS, khusus area Kecamatan Lawang, Kabupaten Malang.',
   tags: 'Elektronika, Internet of Things, Programming, Marketplace Lokal',
   footerEmail: 'hztm2243@gmail.com',
@@ -47,8 +47,11 @@ let SETTINGS = {}, HOME = { ...HOME_DEFAULT }, QRIS = {}, DONATE = {};
 let allProducts = [], myOrders = [], myQuestions = [], adminOrders = [], adminQuestions = [];
 let cart = readCart();
 let userSubs = [], adminSubs = [];
+let homeLoaded = false;
 let notifItems = [], seenKeys = new Set(), loadedFeeds = new Set();
 let map = null, marker = null, point = null;
+let reviews = [], myReviews = [], allReviews = [], posts = [];
+let detailId = null, detailPhotos = [], buyNow = null, isOwner = false, extraPhotos = [];
 
 // ── HELPERS ──────────────────────────────
 const $ = id => document.getElementById(id);
@@ -140,8 +143,12 @@ function init() {
 function listenPublic() {
   const watch = (name, cb) => onSnapshot(doc(db, 'settings', name),
     s => cb(s.exists() ? s.data() : {}), e => console.error(e));
-  watch('main', d => { SETTINGS = d; applyBg(); renderPayment(); });
-  watch('home', d => { HOME = { ...HOME_DEFAULT, ...d }; renderHome(); });
+  watch('main', d => { SETTINGS = d; applyBg(); renderPayment(); renderMyOrders(); renderAdminOrders(); });
+  watch('home', d => {
+    const first = !homeLoaded;
+    HOME = { ...HOME_DEFAULT, ...d }; homeLoaded = true; renderHome();
+    if (first && isAdmin) fillAdminForms();
+  });
   watch('qris', d => { QRIS = d; renderPayment(); renderMyOrders(); });
   watch('donate', d => { DONATE = d; renderPayment(); });
   onSnapshot(query(collection(db, 'products'), orderBy('codeNum', 'asc')), s => {
@@ -150,6 +157,11 @@ function listenPublic() {
   }, e => console.error(e));
   onSnapshot(query(collection(db, 'questions'), where('published', '==', true)),
     s => renderQAPublic(rows(s).filter(q => q.answer).sort(byTime)), e => console.error(e));
+  onSnapshot(query(collection(db, 'reviews'), where('hidden', '==', false)), s => {
+    reviews = rows(s); renderProducts(); renderReviews();
+  }, e => console.error(e));
+  onSnapshot(query(collection(db, 'posts'), orderBy('time', 'desc')),
+    s => { posts = rows(s); renderPosts(); }, e => console.error(e));
   renderHome();
 }
 
@@ -295,6 +307,7 @@ async function deleteAccount() {
     await Promise.all(snap.docs.map(d => updateDoc(doc(db, 'orders', d.id), {
       userDeleted: true, userName: (userProfile?.displayName || '?') + ' (akun dihapus)', ...buyerStamp()
     })));
+    await Promise.all(myReviews.map(v => deleteDoc(doc(db, 'reviews', v.id))));
     await deleteDoc(doc(db, 'adminSessions', currentUser.uid)).catch(() => {});
     await deleteDoc(doc(db, 'users', currentUser.uid));
     stopUser();
@@ -315,13 +328,17 @@ function listenUser() {
     onSnapshot(query(collection(db, 'questions'), where('uid', '==', uid)), s => {
       myQuestions = rows(s).sort(byTime);
       renderMyQuestions(); buildNotifications('myQuestions');
-    }, e => console.error(e))
+    }, e => console.error(e)),
+    onSnapshot(query(collection(db, 'reviews'), where('uid', '==', uid)),
+      s => { myReviews = rows(s); renderMyOrders(); renderReviews(); }, e => console.error(e))
   ];
+  getDoc(doc(db, 'owners', uid)).then(s => { isOwner = currentUser?.uid === uid && s.exists(); renderPosts(); })
+    .catch(() => {});
 }
 function stopUser() {
   stopAdmin();
   userSubs.forEach(u => u()); userSubs = [];
-  myOrders = []; myQuestions = []; notifItems = [];
+  myOrders = []; myQuestions = []; myReviews = []; notifItems = []; isOwner = false; renderPosts();
   seenKeys = new Set(); loadedFeeds = new Set();
   renderNotifications(); renderMyOrders(); renderMyQuestions();
 }
@@ -337,7 +354,7 @@ function buildNotifications(feed) {
     adminOrders.filter(o => o.lastBy !== 'admin').forEach(o => {
       const text = o.cancelRequest ? 'minta dibatalkan'
         : o.userConfirmDone && o.status === 'dikirim' ? 'dikonfirmasi selesai oleh pembeli'
-        : o.status === 'baru' ? 'baru masuk' : '';
+        : o.status === 'baru' ? (millis(o.updatedAt) > millis(o.time) ? 'diubah pembeli' : 'baru masuk') : '';
       if (text) add(o.id, o.updatedAt || o.time, `Admin: pesanan ${code(o.id)} ${text}`, 'admin');
     });
     adminQuestions.filter(q => !q.answer).forEach(q => add(q.id, q.time, 'Admin: ada pertanyaan baru', 'admin'));
@@ -391,7 +408,176 @@ function showPage(name) {
   }
 }
 
-// ── PRODUK & KERANJANG ───────────────────
+// ── PRODUK ───────────────────────────────
+// rata-rata bintang
+function rating(id) {
+  const l = reviews.filter(v => v.productId === id);
+  return l.length ? { avg: l.reduce((s, v) => s + v.rating, 0) / l.length, count: l.length } : null;
+}
+const stars = n => '★★★★★'.slice(0, Math.round(n)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(n));
+
+function renderProducts() {
+  const cats = [...new Set(allProducts.map(p => (p.category || '').trim()).filter(Boolean))].sort();
+  const select = $('filter-category'), chosen = select.value;
+  select.innerHTML = '<option value="">Semua kategori</option>' + cats.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
+  select.value = cats.includes(chosen) ? chosen : '';
+  $('category-options').innerHTML = cats.map(k => `<option value="${esc(k)}"></option>`).join('');
+  const q = val('search-product').toLowerCase();
+  const list = allProducts.filter(p => (!select.value || (p.category || '').trim() === select.value)
+    && (!q || [p.name, p.brand, p.code, p.category].join(' ').toLowerCase().includes(q)));
+  $('product-list').innerHTML = list.length ? list.map(p => {
+    const habis = (p.stockQty || 0) <= 0, rt = rating(p.id);
+    return `<div class="product-card${habis ? ' card-out' : ''}" data-act="detail" data-id="${esc(p.id)}">
+      <div class="product-img">
+        ${safeImg(p.img) ? `<img src="${esc(p.img)}" alt="${esc(p.name)}" loading="lazy"/>` : '<span class="no-img">Belum ada foto</span>'}
+      </div>
+      <div class="product-body">
+        <div class="product-code">${esc([p.brand, p.category].filter(Boolean).join(' · ') || p.code)}</div>
+        <button class="product-name link-button">${esc(p.name)}</button>
+        <div class="stars">${rt ? `${stars(rt.avg)} <small>(${rt.count})</small>` : '<small>Belum ada ulasan</small>'}</div>
+        <div class="product-footer">
+          <div class="product-price">${formatRp(p.price)}</div>
+          <span class="product-stock ${habis ? 'stock-empty' : 'stock-available'}">${habis ? 'HABIS' : 'STOK ' + Number(p.stockQty)}</span>
+        </div>
+        ${habis ? '' : button('cart-add', p.id, '+ Keranjang', 'btn-primary add-cart')}
+      </div></div>`;
+  }).join('') : `<div class="empty-state">${allProducts.length ? 'Barang tidak ditemukan.' : 'Admin belum menambahkan produk.'}</div>`;
+  renderDetail();
+}
+
+// ── DETAIL BARANG ────────────────────────
+async function openDetail(id) {
+  detailId = id; detailPhotos = [];
+  $('detail-qty').value = 1;
+  showPage('detail');
+  renderDetail(true); renderReviews();
+  const snap = await getDocs(collection(db, 'products', id, 'photos')).catch(() => null);
+  if (!snap || detailId !== id) return;
+  detailPhotos = rows(snap).sort((x, y) => x.n - y.n).map(x => x.img).filter(safeImg);
+  renderDetail(true);
+}
+let shownPhotos = '';
+function renderDetail(force) {
+  if (!detailId) return;
+  const p = product(detailId);
+  $('detail-content').hidden = !p;
+  $('detail-missing').hidden = !!p;
+  if (!p) return;
+  const photos = [p.img, ...detailPhotos].filter(safeImg);
+  const key = detailId + photos.join('|');
+  // galeri tidak digambar ulang kalau fotonya sama, supaya posisi geser tidak hilang
+  if (force || key !== shownPhotos) {
+    shownPhotos = key;
+    $('detail-gallery').innerHTML = photos.length
+      ? photos.map((src, i) => `<img src="${esc(src)}" alt="${esc(p.name)} foto ${i + 1}"/>`).join('')
+      : '<span class="no-img">Belum ada foto</span>';
+    $('detail-thumbs').innerHTML = photos.length > 1
+      ? photos.map((src, i) => `<img src="${esc(src)}" alt="Foto ${i + 1}" data-act="thumb" data-id="${i}"/>`).join('') : '';
+  }
+  const stock = Number(p.stockQty) || 0, rt = rating(p.id);
+  $('detail-name').textContent = p.name;
+  $('detail-price').textContent = formatRp(p.price);
+  $('detail-rating').textContent = rt ? `${stars(rt.avg)} ${rt.avg.toFixed(1)} dari ${rt.count} ulasan` : 'Belum ada ulasan';
+  $('detail-specs').innerHTML = [['Kode', p.code], ['Merek', p.brand], ['Kategori', p.category], ['Kondisi', p.condition],
+    ['Stok', stock > 0 ? stock : 'Habis']].filter(x => x[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+  $('detail-desc').textContent = p.desc || 'Belum ada deskripsi.';
+  $('detail-buy').hidden = stock <= 0;
+  $('detail-qty').max = stock;
+}
+function detailQty() {
+  const stock = Number(product(detailId)?.stockQty) || 0;
+  return Math.max(1, Math.min(parseInt($('detail-qty').value) || 1, stock));
+}
+function detailAddCart() {
+  for (let i = detailQty(); i > 0; i--) if (!addToCart(detailId)) break;
+}
+function buyNowDetail() {
+  if (!currentUser) return openModal('modal-login');
+  buyNow = { id: detailId, qty: detailQty() };
+  showPage('order');
+}
+// barang yang sedang dipesan: dari "Beli Sekarang" atau dari keranjang
+const orderItems = () => itemsFrom(buyNow ? { [buyNow.id]: buyNow.qty } : cart);
+
+// ── ULASAN ───────────────────────────────
+function renderReviews() {
+  if (!detailId) return;
+  const list = reviews.filter(v => v.productId === detailId).sort(byTime);
+  $('review-list').innerHTML = list.length ? list.map(v => `
+    <div class="qa-item"><div class="stars">${stars(v.rating)}</div><div class="qa-q">${esc(v.name)}<small class="qa-author">${dateStr(v.time)}</small></div>
+      ${v.text ? `<p>${esc(v.text)}</p>` : ''}</div>`).join('') : '<div class="qa-empty">Belum ada ulasan.</div>';
+}
+// pesanan selesai yang memuat barang ini
+function finishedOrder(productId) {
+  for (const o of myOrders.filter(o => o.status === 'selesai')) {
+    const index = (o.items || []).findIndex(i => i?.productId === productId);
+    if (index >= 0) return { orderId: o.id, itemIndex: index };
+  }
+  return null;
+}
+function openReview(productId) {
+  const old = myReviews.find(v => v.productId === productId);
+  $('review-product').value = productId;
+  $('review-rating').value = old?.rating || 5;
+  $('review-text').value = old?.text || '';
+  $('review-title').textContent = product(productId)?.name || 'Barang';
+  openModal('modal-review');
+}
+async function submitReview() {
+  if (!userProfile?.displayName) return openModal('modal-setname');
+  const productId = $('review-product').value, found = finishedOrder(productId);
+  const data = { rating: parseInt($('review-rating').value), text: val('review-text') };
+  const ref = doc(db, 'reviews', `${productId}_${currentUser.uid}`);
+  if (!found) return notify('⚠ Ulasan hanya untuk pesanan yang sudah selesai.');
+  await attempt(async () => {
+    if (myReviews.some(v => v.productId === productId)) await updateDoc(ref, data);
+    else await setDoc(ref, { ...data, ...found, productId, uid: currentUser.uid,
+      name: userProfile.displayName, hidden: false, time: serverTimestamp() });
+    closeModal('modal-review');
+  }, 'Terima kasih atas ulasannya!', 'Gagal mengirim ulasan.');
+}
+function renderAdminReviews() {
+  $('reviews-admin-list').innerHTML = allReviews.length ? allReviews.map(v => `
+    <div class="qa-item"><div class="stars">${stars(v.rating)}</div>
+      <div class="qa-q">${esc(product(v.productId)?.name || 'Barang sudah dihapus')}<small class="qa-author">— ${esc(v.name)}${v.hidden ? ' · DISEMBUNYIKAN' : ''}</small></div>
+      <p>${esc(v.text)}</p>
+      <div class="action-btns">${button('review-hide', v.id, v.hidden ? 'Tampilkan' : 'Sembunyikan')}${button('review-delete', v.id, 'Hapus', 'btn-cancel-order')}</div>
+    </div>`).join('') : '<p class="td-empty">Belum ada ulasan</p>';
+}
+const toggleReview = id => attempt(() => updateDoc(doc(db, 'reviews', id),
+  { hidden: !allReviews.find(v => v.id === id)?.hidden }), 'Tampilan diperbarui.');
+const deleteReview = id => confirm('Hapus ulasan ini?') && attempt(() => deleteDoc(doc(db, 'reviews', id)), 'Ulasan dihapus.');
+
+// ── DOKUMENTASI (VIDEO YOUTUBE) ──────────
+function youtubeId(url) {
+  const m = String(url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/);
+  return m ? m[1] : '';
+}
+let shownPosts = '';
+function renderPosts() {
+  $('post-form').hidden = !isOwner;
+  const key = JSON.stringify([isOwner, posts.map(p => [p.id, p.title, p.desc, p.videoId])]);
+  if (key === shownPosts) return; // video yang sedang diputar tidak dimuat ulang
+  shownPosts = key;
+  $('post-list').innerHTML = posts.length ? posts.map(p => `
+    <article class="post">
+      ${/^[\w-]{11}$/.test(p.videoId) ? `<iframe src="https://www.youtube-nocookie.com/embed/${p.videoId}" title="${esc(p.title)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>` : ''}
+      <div class="post-body"><h3>${esc(p.title)}</h3><div class="pesanan-time">${dateStr(p.time)}</div><p class="pre">${esc(p.desc)}</p>
+        ${isOwner ? button('post-delete', p.id, 'Hapus', 'btn-cancel-order') : ''}</div>
+    </article>`).join('') : '<div class="empty-state">Belum ada dokumentasi.</div>';
+}
+async function submitPost() {
+  const title = val('post-title'), desc = val('post-desc'), videoId = youtubeId(val('post-url'));
+  if (!title) return notify('⚠ Judul wajib diisi.');
+  if (!videoId) return notify('⚠ Link YouTube tidak dikenali.');
+  await attempt(async () => {
+    await addDoc(collection(db, 'posts'), { title, desc, videoId, time: serverTimestamp() });
+    ['post-title', 'post-desc', 'post-url'].forEach(id => { $(id).value = ''; });
+  }, 'Dokumentasi diterbitkan.', 'Gagal menerbitkan.');
+}
+const deletePost = id => confirm('Hapus dokumentasi ini?') && attempt(() => deleteDoc(doc(db, 'posts', id)), 'Dokumentasi dihapus.');
+
+// ── KERANJANG ────────────────────────────
 function readCart() {
   try { return JSON.parse(localStorage.getItem('hztm_cart')) || {}; } catch { return {}; }
 }
@@ -400,35 +586,16 @@ function saveCart() {
   renderCart();
 }
 const product = id => allProducts.find(p => p.id === id);
-function cartItems() {
-  return Object.entries(cart).map(([id, qty]) => {
+function itemsFrom(source) {
+  return Object.entries(source).map(([id, qty]) => {
     const p = product(id);
     return p && (p.stockQty || 0) > 0
       ? { productId: id, code: p.code, name: p.name, price: p.price, qty: Math.max(1, Math.min(qty, p.stockQty)), stock: p.stockQty }
       : null;
   }).filter(Boolean);
 }
+const cartItems = () => itemsFrom(cart);
 const cartTotal = items => items.reduce((s, i) => s + i.price * i.qty, 0);
-
-function renderProducts() {
-  $('product-list').innerHTML = allProducts.length ? allProducts.map(p => {
-    const habis = (p.stockQty || 0) <= 0;
-    return `<div class="product-card${habis ? ' card-out' : ''}">
-      <div class="product-img">
-        ${safeImg(p.img) ? `<img src="${esc(p.img)}" alt="${esc(p.name)}" loading="lazy"/>` : '<span class="no-img">Belum ada foto</span>'}
-      </div>
-      <div class="product-body">
-        <div class="product-code">${esc(p.code)}</div>
-        <div class="product-name">${esc(p.name)}</div>
-        <div class="product-desc">${esc(p.desc) || '—'}</div>
-        <div class="product-footer">
-          <div class="product-price">${formatRp(p.price)}</div>
-          <span class="product-stock ${habis ? 'stock-empty' : 'stock-available'}">${habis ? 'HABIS' : 'STOK ' + Number(p.stockQty)}</span>
-        </div>
-        ${habis ? '' : button('cart-add', p.id, '+ Keranjang', 'btn-primary add-cart')}
-      </div></div>`;
-  }).join('') : '<div class="empty-state">Admin belum menambahkan produk.</div>';
-}
 
 function renderCart() {
   const items = cartItems();
@@ -444,6 +611,10 @@ function renderCart() {
     </div>`).join('') + `<div class="cart-total"><span>Total</span><span class="subtotal-price">${formatRp(cartTotal(items))}</span></div>`
     : '<div class="empty-state">Keranjang masih kosong.</div>';
   $('btn-checkout').hidden = !items.length;
+  renderSummary();
+}
+function renderSummary() {
+  const items = orderItems();
   $('order-summary').innerHTML = items.map(i =>
     `<div class="pesanan-item-row"><span>${esc(i.name)} ×${i.qty}</span><span>${formatRp(i.price * i.qty)}</span></div>`).join('')
     + `<div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(cartTotal(items))}</span></div>`;
@@ -453,11 +624,12 @@ function addToCart(id) {
   const p = product(id);
   if (!p) return;
   const next = (cart[id] || 0) + 1;
-  if (next > (p.stockQty || 0)) return notify('⚠ Stok tidak cukup.');
-  if (!cart[id] && cartItems().length >= 10) return notify('⚠ Maksimal 10 jenis produk per pesanan.');
+  if (next > (p.stockQty || 0)) { notify('⚠ Stok tidak cukup.'); return false; }
+  if (!cart[id] && cartItems().length >= 10) { notify('⚠ Maksimal 10 jenis produk per pesanan.'); return false; }
   cart[id] = next;
   saveCart();
   notify('✓ Keranjang diperbarui.', 1800);
+  return true;
 }
 function minusCart(id) { if ((cart[id] || 0) > 1) cart[id]--; else delete cart[id]; saveCart(); }
 function removeCart(id) { delete cart[id]; saveCart(); }
@@ -471,7 +643,7 @@ function setPoint(lat, lng, move) {
   $('map-status').textContent = `Titik ditandai (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
 }
 function initOrderPage() {
-  renderCart();
+  renderSummary();
   if (!window.L) { $('map-status').textContent = 'Peta gagal dimuat. Muat ulang halaman.'; return; }
   if (!map) {
     map = window.L.map('order-map').setView(LAWANG, 14);
@@ -494,8 +666,8 @@ function useMyLocation() {
 async function submitOrder() {
   if (!currentUser) return openModal('modal-login');
   const wa = val('order-wa'), address = val('order-address');
-  const items = cartItems();
-  if (!items.length) return notify('⚠ Keranjang masih kosong.');
+  const items = orderItems();
+  if (!items.length) return notify('⚠ Tidak ada barang untuk dipesan.');
   if (items.length > 10) return notify('⚠ Maksimal 10 jenis produk per pesanan.');
   if (!/^(\+62|62|0)\d{8,13}$/.test(wa)) return notify('⚠ Isi nomor WhatsApp yang benar.');
   if (!address) return notify('⚠ Alamat wajib diisi.');
@@ -511,8 +683,8 @@ async function submitOrder() {
       time: serverTimestamp(), ...buyerStamp(),
       userDeleted: false, cancelRequest: false, userConfirmDone: false, stockDeducted: false
     });
-    cart = {};
-    saveCart();
+    if (buyNow) buyNow = null; // keranjang tidak diubah oleh "Beli Sekarang"
+    else { cart = {}; saveCart(); }
     ['order-wa', 'order-address', 'order-rtrw', 'order-patokan', 'order-note'].forEach(id => { $(id).value = ''; });
     marker?.remove(); marker = null; point = null;
     $('map-status').textContent = 'Belum ada titik.';
@@ -522,6 +694,10 @@ async function submitOrder() {
 }
 
 // ── PESANAN SAYA ─────────────────────────
+// Tidak ada pembatalan otomatis: admin mengecek pembayaran secara manual.
+const payHours = () => Number(SETTINGS.payHours) || 48;
+const payDeadline = o => millis(o.time) + payHours() * 3600000;
+const expired = o => o.status === 'baru' && millis(o.time) > 0 && Date.now() > payDeadline(o);
 function renderMyOrders() {
   const box = $('pesanan-list');
   if (!myOrders.length) { box.innerHTML = '<div class="empty-state">Belum ada pesanan.</div>'; return; }
@@ -538,8 +714,10 @@ function renderMyOrders() {
         <div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(o.total)}</span></div>
       </div>
       <div class="pesanan-detail"><div>${esc(o.address)}</div><div>WA: ${esc(o.wa)}</div>${o.note ? `<div>Catatan: ${esc(o.note)}</div>` : ''}<div>${mapLink(o)}</div></div>
-      ${o.status === 'baru' && !o.cancelRequest ? `<div class="pay-box"><strong>Pembayaran QRIS — ${formatRp(o.total)}</strong>
-        <p class="note">Bayar sesuai total. Pesanan diproses setelah admin memeriksa pembayaran.</p>${qrisHtml()}</div>` : ''}
+      ${o.status === 'baru' && !o.cancelRequest ? (expired(o)
+        ? '<div class="pay-box expired"><strong>Batas waktu bayar sudah lewat</strong><p class="note">Jangan membayar lagi. Jika sudah membayar, hubungi kontak resmi di beranda.</p></div>'
+        : `<div class="pay-box"><strong>Pembayaran QRIS — ${formatRp(o.total)}</strong>
+        <p class="note">Bayar sesuai total sebelum <b>${new Date(payDeadline(o)).toLocaleString('id-ID')}</b>. Pesanan diproses setelah admin memeriksa pembayaran.</p>${qrisHtml()}</div>`) : ''}
       ${canEdit ? `<div class="pesanan-edit-addr"><label class="form-label">Edit Alamat (dalam 1 jam)</label>
         <input type="text" class="form-input" maxlength="300" id="edit-addr-${esc(o.id)}" value="${esc(String(o.address).replace(', ' + AREA, ''))}"/>
         ${button('save-address', o.id, 'Simpan Alamat')}</div>` : ''}
@@ -550,6 +728,8 @@ function renderMyOrders() {
       <div class="action-btns">
         ${o.status === 'baru' && !o.cancelRequest ? button('ask-cancel', o.id, 'Ajukan Pembatalan', 'btn-cancel-order') : ''}
         ${o.status === 'dikirim' && !o.userConfirmDone ? button('buyer-done', o.id, 'Pesanan Selesai', 'btn-done-order') : ''}
+        ${o.status === 'selesai' ? (o.items || []).map(i => product(i?.productId)
+          ? button('review-open', i.productId, `★ ${myReviews.some(v => v.productId === i.productId) ? 'Ubah ulasan' : 'Beri ulasan'}: ${esc(i.name)}`) : '').join('') : ''}
       </div></div>`;
   }).join('');
   Object.entries(typing).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
@@ -632,7 +812,9 @@ function startAdmin() {
       adminQuestions.filter(q => q.published === undefined).forEach(q =>
         updateDoc(doc(db, 'questions', q.id), { published: !!q.answer }).catch(() => {}));
       renderAdminQA(); buildNotifications('adminQuestions');
-    }, e => console.error(e))
+    }, e => console.error(e)),
+    onSnapshot(query(collection(db, 'reviews'), orderBy('time', 'desc')),
+      s => { allReviews = rows(s); renderAdminReviews(); }, e => console.error(e))
   ];
   renderAdminProducts();
   if ($('page-admin').classList.contains('active')) showPage('admin');
@@ -640,7 +822,7 @@ function startAdmin() {
 function stopAdmin() {
   isAdmin = false;
   adminSubs.forEach(u => u()); adminSubs = [];
-  adminOrders = []; adminQuestions = [];
+  adminOrders = []; adminQuestions = []; allReviews = [];
   loadedFeeds.delete('adminOrders'); loadedFeeds.delete('adminQuestions');
   $('admin-panel-wrap').style.display = 'none';
 }
@@ -686,6 +868,7 @@ function renderAdminOrders() {
       ${o.cancelRequest && open ? `<div class="flag-warn">Minta batal: "${esc(o.cancelReason || '')}"</div>` : ''}
       ${o.userConfirmDone && o.status === 'dikirim' ? '<div class="flag-ok">Pembeli mengonfirmasi selesai</div>' : ''}
       ${o.userDeleted ? '<div class="flag-err">Akun dihapus</div>' : ''}
+      ${expired(o) ? `<div class="flag-warn">Lewat batas bayar ${payHours()} jam. Cek mutasi DANA Bisnis sebelum membatalkan.</div>` : ''}
       ${priceMismatch(o) ? '<div class="flag-err">Harga/total tidak sama dengan data produk</div>' : ''}
       <div class="action-btns">
         ${o.status === 'baru' ? button('approve', o.id, 'Setujui', 'btn-primary') : ''}
@@ -761,39 +944,83 @@ async function saveProduct() {
   const id = $('edit-product-id').value;
   const name = val('p-name'), price = parseInt($('p-price').value) || 0;
   const stockQty = parseInt($('p-stock-qty').value) || 0, desc = val('p-desc'), img = $('p-img-data').value;
+  const info = { brand: val('p-brand'), category: val('p-category'), condition: $('p-condition').value };
   if (!name) return notify('⚠ Nama produk wajib diisi.');
-  if (!price) return notify('⚠ Harga wajib diisi.');
+  if (price <= 0) return notify('⚠ Harga wajib diisi.');
+  if (stockQty < 0) return notify('⚠ Stok tidak boleh minus.');
+  if (photosLoading) return notify('⚠ Foto masih dimuat, tunggu sebentar.');
   const btn = $('btn-save-product');
   btn.disabled = true;
   await attempt(async () => {
-    if (id) await updateDoc(doc(db, 'products', id), { name, price, stockQty, desc, ...(img ? { img } : {}) });
-    else await addDoc(collection(db, 'products'), {
+    let pid = id;
+    if (id) await updateDoc(doc(db, 'products', id), { name, price, stockQty, desc, ...info, ...(img ? { img } : {}) });
+    else pid = (await addDoc(collection(db, 'products'), {
       code: $('p-code').value, codeNum: parseInt($('p-code').dataset.codeNum) || 0,
-      name, price, stockQty, desc, img, time: serverTimestamp() });
+      name, price, stockQty, desc, img, ...info, time: serverTimestamp() })).id;
+    // kalau foto gagal tersimpan, tombol simpan berikutnya mengubah produk yang sama (tidak dobel)
+    $('edit-product-id').value = pid;
+    const photos = collection(db, 'products', pid, 'photos');
+    const old = await getDocs(photos);
+    for (const [n, photo] of extraPhotos.entries()) await setDoc(doc(db, 'products', pid, 'photos', String(n)), { img: photo, n });
+    for (const d of old.docs) if (Number(d.id) >= extraPhotos.length || String(Number(d.id)) !== d.id) await deleteDoc(doc(db, 'products', pid, 'photos', d.id));
     cancelEdit();
   }, 'Produk disimpan.', 'Gagal menyimpan produk.');
   btn.disabled = false;
 }
-function editProduct(id) {
+let photosLoading = false;
+function renderExtraPhotos() {
+  $('extra-photos').innerHTML = extraPhotos.map((src, n) =>
+    `<figure><img src="${esc(src)}" alt="Foto tambahan ${n + 1}"/>${button('photo-remove', n, 'Hapus', 'btn-cancel-order')}</figure>`).join('');
+}
+async function pickExtraPhotos(input) {
+  const files = [...input.files];
+  input.value = '';
+  if (extraPhotos.length + files.length > 4) notify('⚠ Maksimal 4 foto tambahan.');
+  for (const file of files.slice(0, 4 - extraPhotos.length)) {
+    await attempt(async () => { extraPhotos.push(await readImage(file)); renderExtraPhotos(); }, '', 'Foto tidak bisa dipakai.');
+  }
+}
+const removeExtraPhoto = n => { extraPhotos.splice(Number(n), 1); renderExtraPhotos(); };
+async function editProduct(id) {
   const p = product(id);
   if (!p) return;
+  cancelEdit();
   $('edit-product-id').value = id;
   switchAdminTab('tambah-produk');
   $('add-product-title').textContent = 'EDIT PRODUK';
   $('p-code').value = p.code || ''; $('p-code').dataset.codeNum = p.codeNum || 0;
   $('p-name').value = p.name || ''; $('p-price').value = p.price || '';
   $('p-stock-qty').value = p.stockQty || 0; $('p-desc').value = p.desc || '';
-  $('p-img-data').value = '';
+  $('p-brand').value = p.brand || ''; $('p-category').value = p.category || '';
+  $('p-condition').value = p.condition || '';
   showPreview('img-preview', p.img);
+  photosLoading = true;
+  try {
+    const snap = await getDocs(collection(db, 'products', id, 'photos'));
+    if ($('edit-product-id').value !== id) return;
+    extraPhotos = rows(snap).sort((x, y) => x.n - y.n).map(x => x.img);
+    renderExtraPhotos();
+    photosLoading = false;
+  } catch (e) { notify('✗ Foto tambahan gagal dimuat. Buka Edit lagi.'); }
 }
 function cancelEdit() {
   $('add-product-title').textContent = 'TAMBAH PRODUK BARU';
-  ['edit-product-id', 'p-name', 'p-price', 'p-desc', 'p-img-data', 'p-img-input'].forEach(id => { $(id).value = ''; });
+  ['edit-product-id', 'p-name', 'p-price', 'p-desc', 'p-img-data', 'p-img-input', 'p-brand', 'p-category', 'p-condition']
+    .forEach(id => { $(id).value = ''; });
   $('p-stock-qty').value = '0';
+  extraPhotos = []; photosLoading = false;
+  renderExtraPhotos();
   showPreview('img-preview', '');
   generateNextCode();
 }
-const deleteProduct = id => confirm('Hapus produk ini?') && attempt(() => deleteDoc(doc(db, 'products', id)), 'Produk dihapus.');
+async function deleteProduct(id) {
+  if (!confirm('Hapus produk ini?')) return;
+  await attempt(async () => {
+    const snap = await getDocs(collection(db, 'products', id, 'photos'));
+    for (const d of snap.docs) await deleteDoc(doc(db, 'products', id, 'photos', d.id));
+    await deleteDoc(doc(db, 'products', id));
+  }, 'Produk dihapus.');
+}
 
 // ── ADMIN: Q&A ───────────────────────────
 function renderAdminQA() {
@@ -865,6 +1092,7 @@ async function fillAdminForms() {
   $('home-f-founderPhoto').value = HOME.founderPhoto || '';
   showPreview('founder-preview', HOME.founderPhoto);
   $('bg-url').value = SETTINGS.bgUrl || '';
+  $('pay-hours').value = payHours();
   $('qris-link').value = QRIS.link || '';
   $('qris-img').value = QRIS.img || '';
   showPreview('qris-preview', QRIS.img);
@@ -878,6 +1106,7 @@ async function fillAdminForms() {
 }
 
 async function saveHome() {
+  if (!homeLoaded) return notify('⚠ Isi beranda belum termuat. Muat ulang halaman.');
   const data = {};
   HOME_FIELDS.forEach(f => { data[f] = val('home-f-' + f); });
   Object.keys(LISTS).forEach(list => { data[list] = readRows(list); });
@@ -903,6 +1132,11 @@ async function saveAdminContact() {
     if (SETTINGS.adminWa !== undefined) await updateDoc(doc(db, 'settings', 'main'), { adminWa: deleteField() });
   }, 'Kontak admin disimpan.');
 }
+async function savePayHours() {
+  const payHours = parseInt($('pay-hours').value);
+  if (!(payHours >= 1 && payHours <= 720)) return notify('⚠ Isi antara 1 sampai 720 jam.');
+  await attempt(() => setDoc(doc(db, 'settings', 'main'), { payHours }, { merge: true }), 'Batas bayar disimpan.');
+}
 const saveBgUrl = () => attempt(() => setDoc(doc(db, 'settings', 'main'), { bgUrl: val('bg-url') }, { merge: true }), 'Background diperbarui.');
 const saveQris = () => attempt(() => setDoc(doc(db, 'settings', 'qris'), { img: $('qris-img').value, link: val('qris-link') }), 'QRIS disimpan.');
 const saveDonate = () => attempt(() => setDoc(doc(db, 'settings', 'donate'), { img: $('donate-img').value, link: val('donate-link-input') }), 'Donasi disimpan.');
@@ -927,6 +1161,9 @@ function clearImage(id) {
 
 // ── AKSI ─────────────────────────────────
 const ACTIONS = {
+  detail: openDetail, thumb: i => $('detail-gallery').children[i]?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' }),
+  'review-open': openReview, 'review-hide': toggleReview, 'review-delete': deleteReview,
+  'post-delete': deletePost, 'photo-remove': removeExtraPhoto,
   'cart-add': addToCart, 'cart-minus': minusCart, 'cart-remove': removeCart,
   'save-address': saveEditAddress, 'ask-cancel': askCancel, 'buyer-done': buyerDone,
   approve: approveOrder, ship: id => orderAction(id, 'dikirim', 'Pesanan ditandai dikirim.'),
@@ -938,11 +1175,18 @@ const ACTIONS = {
 };
 document.addEventListener('change', e => {
   if (e.target.dataset.image) pickImage(e.target);
+  if (e.target.id === 'p-extra-input') pickExtraPhotos(e.target);
+  if (e.target.id === 'filter-category') renderProducts();
   if (e.target.dataset.stock) attempt(() => updateDoc(doc(db, 'products', e.target.dataset.stock),
     { stockQty: Math.max(0, parseInt(e.target.value) || 0) }), 'Stok diperbarui.');
 });
 
+document.addEventListener('input', e => { if (e.target.id === 'search-product') renderProducts(); });
+
 Object.assign(window, {
+  detailAddCart, buyNowDetail, submitReview, submitPost, savePayHours,
+  checkoutCart: () => { buyNow = null; showPage('order'); },
+  backFromOrder: () => (buyNow ? showPage('detail') : showPage('keranjang')),
   showPage, openModal, closeModal, loginGoogle, logoutUser, confirmDeleteAccount, deleteAccount,
   saveDisplayName, toggleDropdown: () => toggle('user-dropdown'), openNotifications,
   useMyLocation, submitOrder, submitCancelRequest, submitQuestion, submitAnswer,
