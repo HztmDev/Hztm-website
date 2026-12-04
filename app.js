@@ -32,10 +32,10 @@ const STATUS = {
 };
 // Isi awal beranda. Setelah disimpan dari panel admin, yang dipakai data dari Firestore.
 const HOME_DEFAULT = {
-  title: 'HZTM', highlight: 'TEKNOLOGI',
+  title: 'HZTM', highlight: 'MAIN WEBSITE',
   subtitle: 'Horizon Z Teknologi Mandiri · Est. 2026',
-  desc: 'Platform marketplace lokal komponen elektronika, IoT, dan alat rakitan. Pesan dengan mudah dan bayar lewat QRIS, khusus area Kecamatan Lawang, Kabupaten Malang.',
-  tags: 'Elektronika, Internet of Things, Programming, Marketplace Lokal',
+  desc: '',
+  tags: '',
   infos: [], contacts: [{ label: 'Email', value: 'hztm2243@gmail.com' }], links: [],
   founderName: '', founderBio: '', founderPhoto: ''
 };
@@ -456,8 +456,14 @@ async function openNotifications() {
 // Tiap halaman punya alamat (#marketplace, #barang/ID) supaya tombol back HP bekerja
 const PAGES = ['home', 'marketplace', 'detail', 'keranjang', 'order', 'pesanan', 'feed', 'bantuan', 'donasi', 'admin'];
 const NEEDS_LOGIN = ['pesanan', 'order'];
-const routeKey = name => name === 'detail' ? 'barang/' + detailId : name;
-const routeUrl = name => name === 'home' ? location.pathname + location.search : '#' + routeKey(name);
+const routeKey = name => name === 'detail' ? 'barang?id=' + detailId : name;
+const routeUrl = name => name === 'home' ? '/' : '/' + routeKey(name);
+function readAddress() {
+  // alamat titipan dari 404.html, atau link lama yang memakai #
+  const saved = new URLSearchParams(location.search).get('buka') || location.hash.slice(1);
+  if (saved) history.replaceState(history.state, '', '/' + saved.replace(/^barang\//, 'barang?id='));
+  return [location.pathname.slice(1), new URLSearchParams(location.search).get('id')];
+}
 
 function hideOverlays() {
   document.querySelectorAll('.modal-overlay.open:not(#modal-setname)').forEach(m => m.classList.remove('open'));
@@ -480,7 +486,7 @@ function showPage(name, { replace = false } = {}) {
 
 // Baca alamat sekarang (dibuka pertama kali, muat ulang, atau tombol back)
 function showRoute(force) {
-  const [first, id] = location.hash.slice(1).split('/');
+  const [first, id] = readAddress();
   let name = PAGES.includes(first) ? first : 'home';
   if (first === 'barang' && id) {
     name = 'detail';
