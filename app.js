@@ -369,7 +369,7 @@ function qrisHtml(o) {
       return `<div class="pay-block"><img class="qr-img" src="${img}" alt="QRIS ${formatRp(amount)}"/>
         <a class="btn btn-secondary btn-sm" href="${img}" download="qris-hztm-${code(o.id).slice(1)}.png">Unduh QRIS</a>
         ${link ? `<a class="btn btn-primary btn-sm" href="${esc(link)}" target="_blank" rel="noopener">Bayar lewat Link</a>` : ''}
-        <p class="note">Nominal sudah terisi otomatis. Periksa nama penerima dan jumlahnya sebelum membayar.</p></div>`;
+        <p class="note">Bayar sebelum waktu habis. Pesanan hanya akan diproses jika pembayaran masuk.</p></div>`;
     } catch (e) { console.error(e); }
   }
   const still = payBlock(QRIS, 'qris-hztm', 'Bayar lewat Link');
@@ -1063,7 +1063,7 @@ function renderMyOrders() {
       ${o.status === 'baru' && !o.cancelRequest ? (expired(o)
         ? '<div class="pay-box expired"><strong>Batas waktu bayar sudah lewat</strong><p class="note">Jangan membayar lagi. Jika sudah membayar, hubungi kontak resmi di beranda.</p></div>'
         : `<div class="pay-box"><strong>Pembayaran QRIS — ${formatRp(o.total)}</strong>
-        <p class="note">Bayar sesuai total sebelum <b>${new Date(payDeadline(o)).toLocaleString('id-ID')}</b>. Pesanan diproses setelah admin memeriksa pembayaran.</p>${qrisHtml(o)}</div>`) : ''}
+        <p class="note">Bayar sesuai total sebelum <b>${new Date(payDeadline(o)).toLocaleString('id-ID')}</b>.</p>${qrisHtml(o)}</div>`) : ''}
       ${canEdit ? `<div class="pesanan-edit-addr"><label class="form-label">Edit Alamat (dalam 1 jam)</label>
         <input type="text" class="form-input" maxlength="300" id="edit-addr-${esc(o.id)}" value="${esc(String(o.address).replace(', ' + AREA, ''))}"/>
         ${button('save-address', o.id, 'Simpan Alamat')}</div>` : ''}
