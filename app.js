@@ -49,6 +49,7 @@ let userSubs = [], adminSubs = [];
 let homeLoaded = false;
 let notifItems = [], seenKeys = new Set(), loadedFeeds = new Set();
 let map = null, marker = null, point = null;
+let storeMap = null, storeMarker = null, storePoint = null;
 let reviews = [], myReviews = [], allReviews = [], posts = [];
 const loaded = {}; // data mana yang sudah datang dari server
 let authReady = false, adminFormsReady = false, shownRoute = '';
@@ -184,7 +185,8 @@ function init() {
 // Dimuat untuk semua halaman: pengaturan dan teks beranda saja
 function listenCore() {
   onSnapshot(doc(db, 'settings', 'main'), s => {
-    SETTINGS = s.exists() ? s.data() : {}; applyBg(); renderPayment(); renderMyOrders(); renderAdminOrders();
+    SETTINGS = s.exists() ? s.data() : {}; if (!s.metadata.fromCache || s.exists()) loaded.settings = true;
+    applyBg(); renderPayment(); renderSummary(); renderMyOrders(); renderAdminOrders();
   }, e => console.error(e));
   onSnapshot(doc(db, 'settings', 'home'), s => {
     // saat offline jangan tampilkan teks bawaan, biarkan tetap "memuat"
@@ -292,8 +294,111 @@ function renderPayment() {
     payBlock({ img: DONATE.img, link: DONATE.link ?? SETTINGS.donateUrl }, 'donasi-hztm', 'Donasi Sekarang')
     || '<p class="note">Donasi belum tersedia.</p>';
 }
-const qrisHtml = () => !loaded.qris ? loadingHtml(2) : payBlock(QRIS, 'qris-hztm', 'Bayar lewat Link')
-  || '<p class="note">QRIS belum tersedia. Silakan hubungi kontak resmi di beranda.</p>';
+
+// QRIS statis milik admin diubah menjadi QRIS yang sudah berisi nominal (format EMV: tag, panjang, isi)
+function tlv(text) {
+  const parts = [];
+  for (let i = 0; i < text.length;) {
+    const head = text.slice(i, i + 4), len = Number(head.slice(2));
+    if (!/^\d{4}$/.test(head) || i + 4 + len > text.length) return null;
+    parts.push([head.slice(0, 2), text.slice(i + 4, i + 4 + len)]);
+    i += 4 + len;
+  }
+  return parts;
+}
+function crc16(text) {
+  let crc = 0xFFFF;
+  for (const byte of new TextEncoder().encode(text)) {
+    crc ^= byte << 8;
+    for (let k = 0; k < 8; k++) crc = (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xFFFF;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+const validQris = s => typeof s === 'string' && s.startsWith('000201') && !!tlv(s)
+  && s.slice(-8, -4) === '6304' && crc16(s.slice(0, -4)) === s.slice(-4).toUpperCase();
+const merchantName = s => tlv(s)?.find(p => p[0] === '59')?.[1] || '';
+function qrisWithAmount(payload, amount) {
+  // 01 = jenis QR (12: dinamis), 54 = nominal, 55-57 = biaya tambahan, 63 = kode periksa
+  const parts = tlv(payload).filter(p => !['01', '54', '55', '56', '57', '63'].includes(p[0]));
+  parts.splice(1, 0, ['01', '12']);
+  const at = parts.findIndex(p => Number(p[0]) > 54);
+  parts.splice(at < 0 ? parts.length : at, 0, ['54', String(amount)]);
+  const body = parts.map(([tag, v]) => tag + String(v.length).padStart(2, '0') + v).join('') + '6304';
+  return body + crc16(body);
+}
+const QR_MAKER = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
+const QR_READER = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+let qrMakerState = '';
+const qrCache = new Map();
+function qrisImage(payload, amount) {
+  const key = amount + '|' + payload;
+  if (qrCache.has(key)) return qrCache.get(key);
+  const qr = window.qrcode(0, 'M');
+  qr.addData(qrisWithAmount(payload, amount));
+  qr.make();
+  const n = qr.getModuleCount(), cell = 8, pad = 4 * cell, size = n * cell + 2 * pad;
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size + 56 });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size + 56);
+  ctx.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (qr.isDark(r, c)) ctx.fillRect(pad + c * cell, pad + r * cell, cell, cell);
+  }
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillText(merchantName(payload), size / 2, size + 8, size - 20);
+  ctx.fillText(formatRp(amount), size / 2, size + 40, size - 20);
+  const url = canvas.toDataURL('image/png');
+  qrCache.set(key, url);
+  return url;
+}
+function qrisHtml(o) {
+  if (!loaded.qris) return loadingHtml(2);
+  const amount = Math.round(Number(o.total));
+  if (validQris(QRIS.payload) && amount > 0 && qrMakerState !== 'gagal') {
+    if (!window.qrcode) {
+      if (!qrMakerState) {
+        qrMakerState = 'memuat';
+        loadScript(QR_MAKER).then(() => { qrMakerState = ''; }, () => { qrMakerState = 'gagal'; }).then(renderMyOrders);
+      }
+      return loadingHtml(2);
+    }
+    try {
+      const img = qrisImage(QRIS.payload, amount), link = safeUrl(QRIS.link);
+      return `<div class="pay-block"><img class="qr-img" src="${img}" alt="QRIS ${formatRp(amount)}"/>
+        <a class="btn btn-secondary btn-sm" href="${img}" download="qris-hztm-${code(o.id).slice(1)}.png">Unduh QRIS</a>
+        ${link ? `<a class="btn btn-primary btn-sm" href="${esc(link)}" target="_blank" rel="noopener">Bayar lewat Link</a>` : ''}
+        <p class="note">Nominal sudah terisi otomatis. Periksa nama penerima dan jumlahnya sebelum membayar.</p></div>`;
+    } catch (e) { console.error(e); }
+  }
+  const still = payBlock(QRIS, 'qris-hztm', 'Bayar lewat Link');
+  return still ? still + `<p class="note">Isi nominal ${formatRp(amount)} secara manual.</p>`
+    : '<p class="note">QRIS belum tersedia. Silakan hubungi kontak resmi di beranda.</p>';
+}
+
+// Membaca isi kode QR dari gambar yang diunggah admin
+async function readQris(src) {
+  if (!window.jsQR) await loadScript(QR_READER);
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  for (const max of [1200, 900, 600, 400]) {
+    const scale = Math.min(1, max / Math.max(image.width, image.height));
+    const canvas = Object.assign(document.createElement('canvas'),
+      { width: Math.round(image.width * scale), height: Math.round(image.height * scale) });
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const found = window.jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+    if (found && validQris(found.data)) return found.data;
+  }
+  return '';
+}
+function showQrisState(payload, hasImage) {
+  $('qris-state').textContent = validQris(payload)
+    ? `Nominal otomatis AKTIF — nama penerima: ${merchantName(payload) || '(tidak terbaca)'}`
+    : hasImage ? 'Nominal otomatis BELUM aktif. Tekan "Simpan QRIS".' : '';
+}
 
 // ── AKUN ─────────────────────────────────
 async function loadOrCreateUserProfile(user) {
@@ -521,6 +626,7 @@ function renderAdminGate(refill) {
   $('admin-panel-wrap').style.display = isAdmin ? 'block' : 'none';
   $('admin-login-name').textContent = userProfile?.displayName || '';
   if (isAdmin && (refill || !adminFormsReady)) fillAdminForms();
+  if (isAdmin && $('tab-pengaturan').classList.contains('active')) initStoreMap();
 }
 
 // ── PRODUK ───────────────────────────────
@@ -599,7 +705,8 @@ function renderDetail(force) {
   $('detail-price').textContent = formatRp(p.price);
   $('detail-rating').textContent = rt ? `${stars(rt.avg)} ${rt.avg.toFixed(1)} dari ${rt.count} ulasan` : loaded.reviews ? 'Belum ada ulasan' : '';
   $('detail-specs').innerHTML = [['Kode', p.code], ['Merek', p.brand], ['Kategori', p.category], ['Kondisi', p.condition],
-    ['Stok', stock > 0 ? stock : 'Habis']].filter(x => x[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+    ['Stok', stock > 0 ? stock : 'Habis'],
+    ['Pengiriman', p.noShip ? 'Tanpa pengiriman' : 'Diantar (area Lawang)']].filter(x => x[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
   $('detail-desc').textContent = p.desc || 'Belum ada deskripsi.';
   $('detail-buy').hidden = stock <= 0;
   $('detail-qty').max = stock;
@@ -739,8 +846,58 @@ function renderSummary() {
   const items = orderItems();
   $('order-summary').innerHTML = items.map(i =>
     `<div class="pesanan-item-row"><span>${esc(i.name)} ×${i.qty}</span><span>${formatRp(i.price * i.qty)}</span></div>`).join('')
-    + `<div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(cartTotal(items))}</span></div>`;
+    + summaryEnd(items);
+  syncOrderForm(items);
 }
+function summaryEnd(items) {
+  const ship = needsShip(items), { km, ongkir } = shipping(ship, point);
+  let row = '';
+  if (ship) {
+    const text = !loaded.settings ? 'memuat...' : !storeSpot() ? 'belum bisa dihitung'
+      : !point ? 'tandai titik di peta' : ongkir ? formatRp(ongkir) : 'GRATIS';
+    row = `<div class="pesanan-item-row"><span>Ongkir${km ? ` (±${kmText(km)})` : ''}</span><span>${text}</span></div>`;
+  }
+  const unknown = ship && (!point || !storeSpot());
+  return row + `<div class="pesanan-total-row"><span>TOTAL${unknown ? ' <small>(belum termasuk ongkir)</small>' : ''}</span><span class="pesanan-total-price">${formatRp(cartTotal(items) + ongkir)}</span></div>`;
+}
+// Barang tanpa pengiriman: kolom alamat dan peta disembunyikan
+function syncOrderForm(items) {
+  const ship = needsShip(items), box = $('ship-fields');
+  const shown = box.hidden && ship;
+  box.hidden = !ship;
+  $('order-note').placeholder = ship ? 'Opsional'
+    : 'Tulis data yang dibutuhkan penjual (mis. username atau ID). Jangan pernah menulis password atau kode OTP.';
+  if (shown && map) setTimeout(() => map.invalidateSize(), 50);
+}
+
+// ── ONGKIR ───────────────────────────────
+// Gratis sampai 2 km. Lewat 2 km: Rp2.500 untuk setiap km berikutnya yang sudah terlewati sebagian.
+const FREE_KM = 2, FEE_PER_KM = 2500;
+const needsShip = items => !items.length || items.some(i => !product(i.productId)?.noShip);
+const shipFee = km => {
+  const tenths = Math.round(km * 10);
+  return tenths <= FREE_KM * 10 ? 0 : Math.ceil((tenths - FREE_KM * 10) / 10) * FEE_PER_KM;
+};
+// jarak garis lurus (haversine)
+function distanceKm(a, b) {
+  const rad = x => x * Math.PI / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+const storeSpot = () => Number.isFinite(SETTINGS.storeLat) && Number.isFinite(SETTINGS.storeLng)
+  ? { lat: SETTINGS.storeLat, lng: SETTINGS.storeLng } : null;
+function shipping(ship, to) {
+  const from = storeSpot();
+  if (!ship || !from || !Number.isFinite(to?.lat) || !Number.isFinite(to?.lng)) return { km: 0, ongkir: 0 };
+  // minimal 0,1 km, supaya 0 selalu berarti "belum dihitung"
+  const km = Math.max(1, Math.round(distanceKm(from, to) * 10)) / 10;
+  return { km, ongkir: shipFee(km) };
+}
+const kmText = km => Number(km).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' km';
+// baris ongkir pada kartu pesanan (pesanan lama tidak punya data ongkir)
+const ongkirRow = o => o.ship === false || o.ongkir === undefined ? ''
+  : `<div class="pesanan-item-row"><span>Ongkir${o.km ? ` (±${kmText(o.km)})` : ''}</span><span>${o.ongkir ? formatRp(o.ongkir) : o.km ? 'GRATIS' : 'belum dihitung'}</span></div>`;
 
 function addToCart(id) {
   const p = product(id);
@@ -760,19 +917,36 @@ function removeCart(id) { delete cart[id]; saveCart(); }
 function setPoint(lat, lng, move) {
   point = { lat, lng };
   if (marker) marker.setLatLng([lat, lng]);
-  else marker = window.L.circleMarker([lat, lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#f27676', fillOpacity: 1 }).addTo(map);
+  else marker = newDot(map, lat, lng);
   if (move) map.setView([lat, lng], 17);
   $('map-status').textContent = `Titik ditandai (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+  renderSummary();
+}
+const newDot = (target, lat, lng) =>
+  window.L.circleMarker([lat, lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#f27676', fillOpacity: 1 }).addTo(target);
+function newMap(id, center, zoom, onClick) {
+  const m = window.L.map(id).setView(center, zoom);
+  window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap'
+  }).addTo(m);
+  m.on('click', e => onClick(e.latlng.lat, e.latlng.lng));
+  return m;
+}
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = Object.assign(document.createElement('script'), { src, onload: resolve });
+    script.onerror = () => { script.remove(); reject(new Error('Gagal memuat ' + src)); };
+    document.head.append(script);
+  });
 }
 let leafletLoading = null;
 function loadLeaflet() {
   const base = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.';
-  return leafletLoading ||= new Promise((resolve, reject) => {
-    const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: base + 'css' });
-    const script = Object.assign(document.createElement('script'), { src: base + 'js', onload: resolve });
-    script.onerror = () => { leafletLoading = null; script.remove(); reject(new Error('peta')); };
-    document.head.append(css, script);
-  });
+  if (!leafletLoading) {
+    document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: base + 'css' }));
+    leafletLoading = loadScript(base + 'js').catch(e => { leafletLoading = null; throw e; });
+  }
+  return leafletLoading;
 }
 async function initOrderPage() {
   renderSummary();
@@ -781,13 +955,7 @@ async function initOrderPage() {
     try { await loadLeaflet(); } catch { $('map-status').textContent = 'Peta gagal dimuat. Muat ulang halaman.'; return; }
     if (!point) $('map-status').textContent = 'Belum ada titik.';
   }
-  if (!map) {
-    map = window.L.map('order-map').setView(LAWANG, 14);
-    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, attribution: '&copy; OpenStreetMap'
-    }).addTo(map);
-    map.on('click', e => setPoint(e.latlng.lat, e.latlng.lng));
-  }
+  if (!map) map = newMap('order-map', LAWANG, 14, setPoint);
   setTimeout(() => map.invalidateSize(), 50);
 }
 function useMyLocation() {
@@ -806,14 +974,21 @@ async function submitOrder() {
   if (!items.length) return notify('⚠ Tidak ada barang untuk dipesan.');
   if (items.length > 10) return notify('⚠ Maksimal 10 jenis produk per pesanan.');
   if (!/^(\+62|62|0)\d{8,13}$/.test(wa)) return notify('⚠ Isi nomor WhatsApp yang benar.');
-  if (!address) return notify('⚠ Alamat wajib diisi.');
-  if (!point) return notify('⚠ Tandai titik rumah di peta.');
+  if (!loaded.products) return notify('⚠ Daftar barang masih dimuat, tunggu sebentar.');
+  const ship = needsShip(items);
+  if (ship) {
+    if (!address) return notify('⚠ Alamat wajib diisi.');
+    if (!point) return notify('⚠ Tandai titik rumah di peta.');
+    if (!loaded.settings) return notify('⚠ Ongkir masih dimuat, tunggu sebentar.');
+  }
+  const { km, ongkir } = shipping(ship, point);
   await attempt(async () => {
     await addDoc(collection(db, 'orders'), {
       uid: currentUser.uid, email: currentUser.email, userName: userProfile?.displayName || 'User',
-      wa, address: [address, val('order-rtrw'), val('order-patokan'), AREA].filter(Boolean).join(', '),
-      note: val('order-note'), lat: point.lat, lng: point.lng,
-      items: items.map(({ stock, ...i }) => i), total: cartTotal(items), status: 'baru',
+      wa, address: ship ? [address, val('order-rtrw'), val('order-patokan'), AREA].filter(Boolean).join(', ') : '',
+      note: val('order-note'), lat: ship ? point.lat : null, lng: ship ? point.lng : null,
+      ship, km, ongkir,
+      items: items.map(({ stock, ...i }) => i), total: cartTotal(items) + ongkir, status: 'baru',
       time: serverTimestamp(), ...buyerStamp(),
       userDeleted: false, cancelRequest: false, userConfirmDone: false, stockDeducted: false
     });
@@ -822,6 +997,7 @@ async function submitOrder() {
     ['order-wa', 'order-address', 'order-rtrw', 'order-patokan', 'order-note'].forEach(id => { $(id).value = ''; });
     marker?.remove(); marker = null; point = null;
     $('map-status').textContent = 'Belum ada titik.';
+    renderSummary();
     showPage('pesanan', { replace: true });
     pingNotif();
   }, 'Pesanan terkirim. Silakan bayar lewat QRIS. Cek juga email (folder Spam).', 'Gagal mengirim pesanan. Coba lagi.');
@@ -842,19 +1018,20 @@ function renderMyOrders() {
   const typing = {};
   box.querySelectorAll('input[id^="edit-addr-"]').forEach(i => { if (i.value !== i.defaultValue) typing[i.id] = i.value; });
   box.innerHTML = myOrders.map(o => {
-    const canEdit = o.status === 'baru' && Date.now() - millis(o.time) < 3600000;
+    const canEdit = o.ship !== false && o.status === 'baru' && Date.now() - millis(o.time) < 3600000;
     const approved = ['dikonfirmasi', 'dikirim'].includes(o.status);
     return `<div class="pesanan-card">
       <div class="pesanan-header"><div><div class="pesanan-time">${dateStr(o.time)}</div><div class="pesanan-id">${code(o.id)}</div></div>${badge(o.status)}</div>
       <div class="pesanan-items">
         ${(o.items || []).map(i => `<div class="pesanan-item-row"><span>${esc(i?.name)} ×${Number(i?.qty) || 0}</span><span>${formatRp(i?.price * i?.qty)}</span></div>`).join('')}
+        ${ongkirRow(o)}
         <div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(o.total)}</span></div>
       </div>
-      <div class="pesanan-detail"><div>${esc(o.address)}</div><div>WA: ${esc(o.wa)}</div>${o.note ? `<div>Catatan: ${esc(o.note)}</div>` : ''}<div>${mapLink(o)}</div></div>
+      <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div><div>WA: ${esc(o.wa)}</div>${o.note ? `<div>Catatan: ${esc(o.note)}</div>` : ''}<div>${mapLink(o)}</div></div>
       ${o.status === 'baru' && !o.cancelRequest ? (expired(o)
         ? '<div class="pay-box expired"><strong>Batas waktu bayar sudah lewat</strong><p class="note">Jangan membayar lagi. Jika sudah membayar, hubungi kontak resmi di beranda.</p></div>'
         : `<div class="pay-box"><strong>Pembayaran QRIS — ${formatRp(o.total)}</strong>
-        <p class="note">Bayar sesuai total sebelum <b>${new Date(payDeadline(o)).toLocaleString('id-ID')}</b>. Pesanan diproses setelah admin memeriksa pembayaran.</p>${qrisHtml()}</div>`) : ''}
+        <p class="note">Bayar sesuai total sebelum <b>${new Date(payDeadline(o)).toLocaleString('id-ID')}</b>. Pesanan diproses setelah admin memeriksa pembayaran.</p>${qrisHtml(o)}</div>`) : ''}
       ${canEdit ? `<div class="pesanan-edit-addr"><label class="form-label">Edit Alamat (dalam 1 jam)</label>
         <input type="text" class="form-input" maxlength="300" id="edit-addr-${esc(o.id)}" value="${esc(String(o.address).replace(', ' + AREA, ''))}"/>
         ${button('save-address', o.id, 'Simpan Alamat')}</div>` : ''}
@@ -976,47 +1153,63 @@ async function adminLogout() {
 function switchAdminTab(name) {
   document.querySelectorAll('.admin-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.admin-section').forEach(s => s.classList.toggle('active', s.id === 'tab-' + name));
+  if (name === 'pengaturan') initStoreMap();
   if (name === 'tambah-produk') generateNextCode();
 }
 
 // ── ADMIN: PESANAN ───────────────────────
-function priceMismatch(o) {
-  if (o.status !== 'baru' || !allProducts.length) return false;
-  let sum = 0;
-  for (const i of (o.items || [])) {
+// Data pesanan dikirim dari HP pembeli, jadi harga dan ongkir dicocokkan lagi di sini
+function orderWarnings(o) {
+  if (o.status !== 'baru' || !allProducts.length) return [];
+  const items = o.items || [], list = [];
+  let sum = 0, same = true;
+  for (const i of items) {
     const p = product(i?.productId);
-    if (!p || p.price !== i.price || !Number.isInteger(i.qty) || i.qty < 1) return true;
-    sum += p.price * i.qty;
+    if (!p || p.price !== i.price || !Number.isInteger(i.qty) || i.qty < 1) same = false;
+    else sum += p.price * i.qty;
   }
-  return sum !== o.total;
+  if (!same || sum + (Number(o.ongkir) || 0) !== o.total) list.push('Harga/total tidak sama dengan data produk');
+  if (o.ship === false) {
+    if (items.some(i => product(i?.productId) && !product(i.productId).noShip)) list.push('Ada barang yang seharusnya dikirim, tetapi pesanan tanpa alamat');
+  } else if (o.ongkir !== undefined) {
+    if (!storeSpot()) list.push('Titik toko belum diatur, ongkir belum dihitung');
+    else {
+      const { ongkir } = shipping(true, o);
+      if (ongkir !== o.ongkir) list.push(`Ongkir tidak sesuai: tercatat ${formatRp(o.ongkir)}, hitungan sekarang ${formatRp(ongkir)}`);
+    }
+  }
+  return list;
 }
 
 function renderAdminOrders() {
   if (!isAdmin) return;
-  $('orders-list').innerHTML = adminOrders.length ? adminOrders.map(o => {
+  const noStore = loaded.settings && !storeSpot()
+    ? '<div class="info-box">Titik toko belum diatur, jadi ongkir belum dihitung. Atur di tab <b>Pengaturan</b>.</div>' : '';
+  $('orders-list').innerHTML = noStore + (adminOrders.length ? adminOrders.map(o => {
     const open = ACTIVE.includes(o.status);
     const showWa = o.status !== 'baru';
     return `<div class="pesanan-card">
       <div class="pesanan-header"><div><div class="pesanan-time">${dateStr(o.time)}</div><div class="pesanan-id">${code(o.id)} · ${esc(o.userName || '?')}</div></div>${badge(o.status)}</div>
       <div class="pesanan-items">
         ${(o.items || []).map(i => `<div>${esc(i?.code)} ${esc(i?.name)} ×${Number(i?.qty) || 0}</div>`).join('')}
+        ${ongkirRow(o)}
         <div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(o.total)}</span></div>
       </div>
-      <div class="pesanan-detail"><div>${esc(o.address)}</div>${o.note ? `<div>Catatan: ${esc(o.note)}</div>` : ''}
+      <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div>${o.note ? `<div>Catatan: ${esc(o.note)}</div>` : ''}
         <div>${showWa ? `<a class="link-wa" target="_blank" rel="noopener" href="${waLink(o.wa)}">WhatsApp ${esc(o.wa)}</a>` : 'Nomor pembeli tampil setelah disetujui'}</div>
         <div>${mapLink(o)}</div></div>
       ${o.cancelRequest && open ? `<div class="flag-warn">Minta batal: "${esc(o.cancelReason || '')}"</div>` : ''}
       ${o.userConfirmDone && o.status === 'dikirim' ? '<div class="flag-ok">Pembeli mengonfirmasi selesai</div>' : ''}
       ${o.userDeleted ? '<div class="flag-err">Akun dihapus</div>' : ''}
       ${expired(o) ? `<div class="flag-warn">Lewat batas bayar ${payHours()} jam. Cek mutasi DANA Bisnis sebelum membatalkan.</div>` : ''}
-      ${priceMismatch(o) ? '<div class="flag-err">Harga/total tidak sama dengan data produk</div>' : ''}
+      ${orderWarnings(o).map(w => `<div class="flag-err">${w}</div>`).join('')}
       <div class="action-btns">
         ${o.status === 'baru' ? button('approve', o.id, 'Setujui', 'btn-primary') : ''}
-        ${o.status === 'dikonfirmasi' ? button('ship', o.id, 'Tandai Dikirim', 'btn-primary') : ''}
-        ${o.status === 'dikirim' ? button('finish', o.id, 'Selesai', 'btn-done-order') : ''}
+        ${o.status === 'dikonfirmasi' && o.ship !== false ? button('ship', o.id, 'Tandai Dikirim', 'btn-primary') : ''}
+        ${o.status === 'dikirim' || (o.status === 'dikonfirmasi' && o.ship === false) ? button('finish', o.id, 'Selesai', 'btn-done-order') : ''}
         ${open ? button('cancel', o.id, 'Batalkan', 'btn-cancel-order') : button('delete-order', o.id, 'Hapus')}
       </div></div>`;
-  }).join('') : '<div class="empty-state">Belum ada pesanan.</div>';
+  }).join('') : '<div class="empty-state">Belum ada pesanan.</div>');
 }
 
 // Ubah status dan stok sekaligus (semua berhasil atau semua batal)
@@ -1067,7 +1260,7 @@ const deleteOrder = id => confirm('Hapus pesanan ini?') && attempt(() => deleteD
 function renderAdminProducts() {
   if (!isAdmin) return;
   $('products-tbody').innerHTML = allProducts.length ? allProducts.map(p => `
-    <tr><td class="td-mono">${esc(p.code)}</td><td>${esc(p.name)}</td><td class="td-price">${formatRp(p.price)}</td>
+    <tr><td class="td-mono">${esc(p.code)}</td><td>${esc(p.name)}${p.noShip ? '<small class="qa-author">tanpa pengiriman</small>' : ''}</td><td class="td-price">${formatRp(p.price)}</td>
       <td><input type="number" min="0" value="${Number(p.stockQty) || 0}" class="stock-input" data-stock="${esc(p.id)}"/></td>
       <td><div class="action-btns">${button('edit-product', p.id, 'Edit')}${button('delete-product', p.id, 'Hapus', 'btn-cancel-order')}</div></td></tr>`).join('')
     : '<tr><td colspan="5" class="table-empty">Belum ada produk</td></tr>';
@@ -1084,7 +1277,7 @@ async function saveProduct() {
   const id = $('edit-product-id').value;
   const name = val('p-name'), price = parseInt($('p-price').value) || 0;
   const stockQty = parseInt($('p-stock-qty').value) || 0, desc = val('p-desc'), img = $('p-img-data').value;
-  const info = { brand: val('p-brand'), category: val('p-category'), condition: $('p-condition').value };
+  const info = { brand: val('p-brand'), category: val('p-category'), condition: $('p-condition').value, noShip: !$('p-ship').checked };
   if (!loaded.products) return notify('⚠ Daftar produk masih dimuat, tunggu sebentar.');
   if (!name) return notify('⚠ Nama produk wajib diisi.');
   if (price <= 0) return notify('⚠ Harga wajib diisi.');
@@ -1131,6 +1324,7 @@ async function editProduct(id) {
   $('p-stock-qty').value = p.stockQty || 0; $('p-desc').value = p.desc || '';
   $('p-brand').value = p.brand || ''; $('p-category').value = p.category || '';
   $('p-condition').value = p.condition || '';
+  $('p-ship').checked = !p.noShip;
   showPreview('img-preview', p.img);
   photosLoading = true;
   try {
@@ -1146,6 +1340,7 @@ function cancelEdit() {
   ['edit-product-id', 'p-name', 'p-price', 'p-desc', 'p-img-data', 'p-img-input', 'p-brand', 'p-category', 'p-condition']
     .forEach(id => { $(id).value = ''; });
   $('p-stock-qty').value = '0';
+  $('p-ship').checked = true;
   extraPhotos = []; photosLoading = false;
   renderExtraPhotos();
   showPreview('img-preview', '');
@@ -1221,6 +1416,43 @@ function showPreview(id, src) {
   img.style.display = safeImg(src) ? 'block' : 'none';
 }
 
+// Titik toko untuk menghitung ongkir
+function setStorePoint(lat, lng, move) {
+  storePoint = { lat, lng };
+  if (storeMap) {
+    if (storeMarker) storeMarker.setLatLng([lat, lng]);
+    else storeMarker = newDot(storeMap, lat, lng);
+    if (move) storeMap.setView([lat, lng], 17);
+  }
+  $('store-status').textContent = `Titik dipilih (${lat.toFixed(5)}, ${lng.toFixed(5)}). Tekan "Simpan Titik Toko".`;
+}
+async function initStoreMap() {
+  try { await loadLeaflet(); } catch { $('store-status').textContent = 'Peta gagal dimuat. Muat ulang halaman.'; return; }
+  const saved = storeSpot();
+  if (!storeMap) {
+    storeMap = newMap('store-map', saved ? [saved.lat, saved.lng] : LAWANG, saved ? 16 : 14, setStorePoint);
+    const at = storePoint || saved;
+    if (at) storeMarker = newDot(storeMap, at.lat, at.lng);
+  }
+  if (!storePoint) $('store-status').textContent = saved
+    ? `Titik toko tersimpan (${saved.lat.toFixed(5)}, ${saved.lng.toFixed(5)})` : 'Titik toko belum diatur.';
+  setTimeout(() => storeMap.invalidateSize(), 50);
+}
+function storeMyLocation() {
+  if (!navigator.geolocation || !storeMap) return notify('⚠ GPS tidak tersedia.');
+  navigator.geolocation.getCurrentPosition(
+    p => setStorePoint(p.coords.latitude, p.coords.longitude, true),
+    () => notify('⚠ Lokasi tidak bisa diambil. Ketuk peta secara manual.'),
+    { enableHighAccuracy: true, timeout: 15000 });
+}
+async function saveStorePoint() {
+  if (!storePoint) return notify('⚠ Ketuk peta dulu untuk memilih titik.');
+  const { lat, lng } = storePoint;
+  if (await attempt(() => setDoc(doc(db, 'settings', 'main'), { storeLat: lat, storeLng: lng }, { merge: true }), 'Titik toko disimpan.')) {
+    $('store-status').textContent = `Titik toko tersimpan (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+  }
+}
+
 // Diisi saat panel dibuka; tidak menimpa ketikan saat data lain berubah
 async function fillAdminForms() {
   adminFormsReady = false;
@@ -1243,6 +1475,7 @@ async function fillAdminForms() {
   $('qris-link').value = qris.link || '';
   $('qris-img').value = qris.img || '';
   showPreview('qris-preview', qris.img);
+  showQrisState(qris.payload, qris.img);
   $('donate-link-input').value = donate.link ?? main.donateUrl ?? '';
   $('donate-img').value = donate.img || '';
   showPreview('donate-preview', donate.img);
@@ -1294,7 +1527,22 @@ async function saveNotifUrl() {
   if (notifUrl && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(notifUrl)) return notify('⚠ Alamat harus dari script.google.com dan berakhiran /exec.');
   await attempt(() => setDoc(doc(db, 'settings', 'main'), { notifUrl }, { merge: true }), 'Alamat skrip disimpan.');
 }
-const saveQris = () => !adminFormsReady ? formsNotReady() : attempt(() => setDoc(doc(db, 'settings', 'qris'), { img: $('qris-img').value, link: val('qris-link') }), 'QRIS disimpan.');
+async function saveQris() {
+  if (!adminFormsReady) return formsNotReady();
+  const img = $('qris-img').value;
+  let payload = '', problem = '';
+  if (img) {
+    try {
+      payload = await readQris(img);
+      if (!payload) problem = 'kode QRIS di gambar tidak terbaca';
+    } catch (e) { console.error(e); problem = 'pembaca QR gagal dimuat'; }
+  }
+  const saved = await attempt(() => setDoc(doc(db, 'settings', 'qris'), { img, link: val('qris-link'), payload }), '');
+  if (!saved) return;
+  showQrisState(payload, img);
+  notify(problem ? `⚠ QRIS disimpan, tetapi ${problem}. Nominal otomatis belum aktif.`
+    : payload ? '✓ QRIS disimpan. Nominal otomatis aktif.' : '✓ QRIS disimpan.', 7000);
+}
 const saveDonate = () => !adminFormsReady ? formsNotReady() : attempt(() => setDoc(doc(db, 'settings', 'donate'), { img: $('donate-img').value, link: val('donate-link-input') }), 'Donasi disimpan.');
 
 async function pickImage(input) {
@@ -1361,7 +1609,7 @@ Object.assign(window, {
   backFromOrder: () => (history.state?.n ? history.back() : showPage(buyNow ? 'detail' : 'keranjang')),
   showPage, openModal, closeModal, confirmDeleteAccount,
   toggleDropdown: () => toggle('user-dropdown'), openNotifications,
-  useMyLocation, switchAdminTab, cancelEdit,
+  useMyLocation, storeMyLocation, switchAdminTab, cancelEdit,
   loginGoogle: withBusy(loginGoogle, 'Membuka...'),
   logoutUser: withBusy(logoutUser, 'Keluar...'),
   deleteAccount: withBusy(deleteAccount, 'Menghapus...'),
@@ -1370,7 +1618,7 @@ Object.assign(window, {
   ...Object.fromEntries(Object.entries({ submitOrder, submitQuestion, submitReview, submitAnswer, submitCancelRequest, submitPost })
     .map(([name, fn]) => [name, withBusy(fn, 'Mengirim...')])),
   ...Object.fromEntries(Object.entries({ saveDisplayName, saveProduct, saveHome, changePassword, saveAdminContact,
-    saveNotifUrl, savePayHours, saveBgUrl, saveQris, saveDonate })
+    saveNotifUrl, savePayHours, saveBgUrl, saveQris, saveDonate, saveStorePoint })
     .map(([name, fn]) => [name, withBusy(fn, 'Menyimpan...')]))
 });
 init();

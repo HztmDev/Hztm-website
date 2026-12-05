@@ -323,3 +323,8 @@ nav { position:fixed; inset:0 0 auto 0; z-index:100; height:64px; display:flex; 
 @keyframes pulse { from { opacity:.45; } to { opacity:1; } }
 @media (prefers-reduced-motion:reduce) { .skeleton i, .hero-skeleton i { animation:none; } }
 button:disabled { opacity:.65; cursor:wait; }
+
+/* ongkir & barang tanpa pengiriman */
+#store-map { display:block; height:260px; margin:.5rem 0; border:1px solid var(--border-hi); border-radius:var(--radius); position:relative; z-index:0; }
+.check-row { display:flex; align-items:center; gap:.6rem; font-weight:600; font-size:.9rem; cursor:pointer; }
+.check-row input { width:18px; height:18px; accent-color:var(--accent); }

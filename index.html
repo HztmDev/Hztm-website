@@ -90,9 +90,10 @@
   <div class="page-header"><div class="section-label">STORE</div><h1>Marketplace</h1><p></p></div>
   <div class="section">
     <div class="info-box"><h3>KETENTUAN PEMESANAN</h3><ul>
-      <li>Hanya melayani area <strong>Kecamatan Lawang, Kabupaten Malang</strong></li>
+      <li>Pengiriman hanya ke area <strong>Kecamatan Lawang, Kabupaten Malang</strong></li>
+      <li>Ongkir <strong>gratis sampai 2 km</strong>, selebihnya Rp 2.500 per km (jarak garis lurus)</li>
       <li>Pembayaran hanya melalui <strong>QRIS</strong></li>
-      <li>Wajib mencantumkan <strong>nomor WhatsApp aktif</strong> dan titik rumah di peta</li>
+      <li>Wajib mencantumkan <strong>nomor WhatsApp aktif</strong>; barang yang diantar juga perlu titik rumah di peta</li>
       <li>Nomor admin tampil setelah pesanan disetujui</li>
       <li>Wajib login untuk membuat pesanan</li>
     </ul></div>
@@ -155,8 +156,10 @@
   <div class="page-header"><div class="section-label">ORDER</div><h1>Buat Pesanan</h1><p>Isi formulir dengan lengkap dan benar.</p></div>
   <div class="section"><div class="form-container">
 <div class="form-group"><label class="form-label">NOMOR WHATSAPP <span>*</span></label><input type="tel" class="form-input" id="order-wa" maxlength="16" placeholder="Contoh: 08123456789"/><div class="form-addon">Dipakai admin untuk menghubungi kamu setelah pesanan disetujui</div></div>
+<div id="ship-fields">
 <div class="form-group"><label class="form-label">ALAMAT — JALAN / DUSUN / GANG <span>*</span></label><input type="text" class="form-input" id="order-address" maxlength="250"/><input type="text" class="form-input" id="order-rtrw" maxlength="30" placeholder="RT/RW (opsional)"/><input type="text" class="form-input" id="order-patokan" maxlength="100" placeholder="Patokan (opsional)"/><div class="form-addon">+ Kecamatan Lawang, Kabupaten Malang (otomatis)</div></div>
 <div class="form-group"><label class="form-label">TITIK LOKASI RUMAH <span>*</span></label><div class="form-addon">Ketuk peta untuk menandai rumah kamu.</div><div id="order-map"></div><button class="btn btn-secondary btn-sm" onclick="useMyLocation()" >Gunakan Lokasi Saya</button><div class="form-addon"><span id="map-status">Belum ada titik.</span></div></div>
+</div>
 <div class="order-total-box"><div id="order-summary"></div></div>
 <div class="form-group"><label class="form-label">CATATAN TAMBAHAN</label><textarea class="form-textarea" id="order-note" maxlength="500" placeholder="Opsional"></textarea></div>
 <div class="action-btns"><button class="btn btn-primary" onclick="submitOrder()" id="btn-submit-order">Kirim Pesanan</button><button class="btn btn-secondary" onclick="backFromOrder()" >← Kembali</button></div>
@@ -212,6 +215,7 @@
 <div class="form-group"><label class="form-label">KATEGORI</label><input class="form-input" id="p-category" maxlength="60" list="category-options" placeholder="mis. Sensor"/><datalist id="category-options"></datalist></div>
 <div class="form-group"><label class="form-label">KONDISI</label><select class="form-select" id="p-condition"><option value="">—</option><option>Baru</option><option>Bekas</option><option>Rakitan</option></select></div>
 </div>
+<div class="form-group"><label class="check-row"><input type="checkbox" id="p-ship" checked/> Perlu alamat &amp; ongkir</label><div class="form-addon">Matikan untuk barang virtual atau yang tidak diantar.</div></div>
 <div class="form-group"><label class="form-label">DESKRIPSI</label><textarea class="form-textarea" id="p-desc" ></textarea></div>
 <div class="form-group"><label class="form-label">FOTO PRODUK</label><input type="file" class="form-input" id="p-img-input" accept="image/*" data-image="p-img-data,img-preview"/><input type="hidden" id="p-img-data"/><img class="preview" id="img-preview" alt=""/></div>
 <div class="form-group"><label class="form-label">FOTO TAMBAHAN (maks. 4)</label><input type="file" class="form-input" id="p-extra-input" accept="image/*" multiple/><div class="extra-photos" id="extra-photos"></div></div>
@@ -240,9 +244,10 @@
 <div class="form-group"><label class="form-label">NOMOR WHATSAPP ADMIN</label><input type="tel" class="form-input" id="admin-wa-input" maxlength="20"/><div class="form-addon">Tampil ke pembeli setelah pesanan disetujui</div></div>
 <div class="form-group"><label class="form-label">EMAIL NOTIFIKASI ADMIN</label><input type="email" class="form-input" id="admin-email-input" maxlength="100"/><button class="btn btn-secondary btn-sm" onclick="saveAdminContact()" >Simpan Kontak Admin</button><div class="form-addon">Dipakai untuk notifikasi email pesanan</div></div>
 <div class="form-group"><label class="form-label">ALAMAT SKRIP NOTIFIKASI</label><input type="url" class="form-input" id="notif-url" placeholder="https://script.google.com/macros/s/.../exec"/><button class="btn btn-secondary btn-sm" onclick="saveNotifUrl()">Simpan Alamat Skrip</button><div class="form-addon">Supaya email terkirim langsung saat ada kejadian</div></div>
+<div class="form-group"><label class="form-label">TITIK TOKO (untuk ongkir)</label><div class="form-addon">Ketuk peta di titik asal pengiriman. Titik ini bisa dibaca publik; jika toko adalah rumah, pilih patokan terdekat.</div><div id="store-map"></div><button class="btn btn-secondary btn-sm" onclick="storeMyLocation()">Gunakan Lokasi Saya</button> <button class="btn btn-primary btn-sm" onclick="saveStorePoint()">Simpan Titik Toko</button><div class="form-addon" id="store-status">Memuat peta...</div></div>
 <div class="form-group"><label class="form-label">BATAS WAKTU BAYAR (jam)</label><input type="number" class="form-input" id="pay-hours" min="1" max="720"/><button class="btn btn-secondary btn-sm" onclick="savePayHours()">Simpan Batas Bayar</button></div>
 <div class="form-group"><label class="form-label">BACKGROUND / HEADER IMAGE (URL)</label><input type="text" class="form-input" id="bg-url" /><button class="btn btn-secondary btn-sm" onclick="saveBgUrl()" >Simpan Background</button></div>
-<div class="form-group"><label class="form-label">GAMBAR QRIS</label><input type="file" class="form-input" accept="image/*" data-image="qris-img,qris-preview"/><input type="hidden" id="qris-img"/><img class="preview" id="qris-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="qris-img,qris-preview">Kosongkan Gambar</button><label class="form-label">LINK PEMBAYARAN (opsional)</label><input type="url" class="form-input" id="qris-link" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveQris()" >Simpan QRIS</button></div><div class="form-group"><label class="form-label">GAMBAR DONASI</label><input type="file" class="form-input" accept="image/*" data-image="donate-img,donate-preview"/><input type="hidden" id="donate-img"/><img class="preview" id="donate-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="donate-img,donate-preview">Kosongkan Gambar</button><label class="form-label">LINK DONASI (opsional)</label><input type="url" class="form-input" id="donate-link-input" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveDonate()" >Simpan Donasi</button></div>
+<div class="form-group"><label class="form-label">GAMBAR QRIS</label><input type="file" class="form-input" accept="image/*" data-image="qris-img,qris-preview"/><input type="hidden" id="qris-img"/><img class="preview" id="qris-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="qris-img,qris-preview">Kosongkan Gambar</button><label class="form-label">LINK PEMBAYARAN (opsional)</label><input type="url" class="form-input" id="qris-link" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveQris()" >Simpan QRIS</button><div class="form-addon" id="qris-state"></div></div><div class="form-group"><label class="form-label">GAMBAR DONASI</label><input type="file" class="form-input" accept="image/*" data-image="donate-img,donate-preview"/><input type="hidden" id="donate-img"/><img class="preview" id="donate-preview" alt=""/><button class="btn btn-secondary btn-sm" data-act="clear-image" data-id="donate-img,donate-preview">Kosongkan Gambar</button><label class="form-label">LINK DONASI (opsional)</label><input type="url" class="form-input" id="donate-link-input" placeholder="https://..."/><button class="btn btn-primary btn-sm" onclick="saveDonate()" >Simpan Donasi</button></div>
 </div>
   </div></div>
   <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
