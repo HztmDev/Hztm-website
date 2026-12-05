@@ -921,7 +921,7 @@ function renderBuyerFields(items) {
   $('buyer-fields').innerHTML = labels.map(l => `<div class="form-group"><label class="form-label">${esc(l.toUpperCase())} <span>*</span></label>
     <input type="${isMail(l) ? 'email' : 'text'}" class="form-input" maxlength="60" data-label="${esc(l)}"
       value="${esc(typed[l] || (isMail(l) ? currentUser?.email || '' : ''))}"/></div>`).join('')
-    + (labels.length ? '<p class="note field-note">Periksa lagi sebelum mengirim. Penjual tidak pernah meminta password atau kode OTP.</p>' : '');
+    + (labels.length ? '<p class="note field-note">Periksa lagi sebelum mengirim. Kesalahan penulisan ID BUKAN TANGGUNG JAWAB ADMIN. Penjual tidak pernah meminta password atau kode OTP.</p>' : '');
 }
 
 function addToCart(id) {
