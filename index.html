@@ -163,6 +163,7 @@
 <div id="buyer-fields"></div>
 <div class="order-total-box"><div id="order-summary"></div></div>
 <div class="form-group"><label class="form-label">CATATAN TAMBAHAN</label><textarea class="form-textarea" id="order-note" maxlength="500" placeholder="Opsional"></textarea></div>
+<div class="info-box mail-note">📧 Kabar pesanan dikirim ke <b id="order-email"></b>. Cek kotak masuk dan folder <b>Spam</b>, lalu tandai "Bukan spam".</div>
 <div class="action-btns"><button class="btn btn-primary" onclick="submitOrder()" id="btn-submit-order">Kirim Pesanan</button><button class="btn btn-secondary" onclick="backFromOrder()" >← Kembali</button></div>
   </div></div>
   <footer><div class="footer-inner"><div class="footer-copy">© HZTM 2026</div></div></footer>
@@ -218,7 +219,8 @@
 </div>
 <div class="form-group"><label class="check-row"><input type="checkbox" id="p-ship" checked/> Perlu alamat &amp; ongkir</label><div class="form-addon">Matikan untuk barang virtual atau yang tidak diantar.</div></div>
 <div class="form-group" id="rate-box"><label class="form-label">TARIF ONGKIR PER KM (Rp)</label><input type="number" class="form-input" id="p-rate" min="0" placeholder="Kosong = gratis"/><div class="form-addon">Gratis sampai 2 km. Lewat itu tarif ini dikali jarak lebihnya (jarak garis lurus, dibulatkan ke atas).</div></div>
-<div class="form-group"><label class="form-label">DATA WAJIB DARI PEMBELI (opsional)</label><input type="text" class="form-input" id="p-fields" maxlength="150" placeholder="mis. User ID, Zone ID, Email"/><div class="form-addon">Pisahkan dengan koma, maksimal 5. Jangan meminta password, PIN, atau OTP.</div></div>
+<div class="form-group"><label class="check-row"><input type="checkbox" id="p-need-data"/> Data wajib tambahan</label><div class="form-addon">Nyalakan kalau pembeli harus mengisi data, mis. ID game.</div></div>
+<div class="form-group" id="fields-box" hidden><label class="form-label">DATA WAJIB DARI PEMBELI</label><input type="text" class="form-input" id="p-fields" maxlength="150" placeholder="mis. User ID, Zone ID, Email"/><div class="form-addon">Pisahkan dengan koma, maksimal 5. Jangan meminta password, PIN, atau OTP.</div></div>
 <div class="form-group"><label class="form-label">DESKRIPSI</label><textarea class="form-textarea" id="p-desc" ></textarea></div>
 <div class="form-group"><label class="form-label">FOTO PRODUK</label><input type="file" class="form-input" id="p-img-input" accept="image/*" data-image="p-img-data,img-preview"/><input type="hidden" id="p-img-data"/><img class="preview" id="img-preview" alt=""/></div>
 <div class="form-group"><label class="form-label">FOTO TAMBAHAN (maks. 4)</label><input type="file" class="form-input" id="p-extra-input" accept="image/*" multiple/><div class="extra-photos" id="extra-photos"></div></div>
