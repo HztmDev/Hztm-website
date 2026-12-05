@@ -868,6 +868,7 @@ function syncOrderForm(items) {
   box.hidden = !ship;
   $('order-note').placeholder = ship ? 'Opsional' : 'Opsional. Jangan pernah menulis password atau kode OTP.';
   renderBuyerFields(items);
+  $('order-email').textContent = currentUser?.email || 'emailmu';
   if (shown && map) setTimeout(() => map.invalidateSize(), 50);
 }
 
@@ -1310,13 +1311,15 @@ async function saveProduct() {
   const id = $('edit-product-id').value;
   const name = val('p-name'), price = parseInt($('p-price').value) || 0;
   const stockQty = parseInt($('p-stock-qty').value) || 0, desc = val('p-desc'), img = $('p-img-data').value;
+  const buyerData = $('p-need-data').checked ? val('p-fields') : '';
   const info = { brand: val('p-brand'), category: val('p-category'), condition: $('p-condition').value, noShip: !$('p-ship').checked,
-    ongkirRate: $('p-ship').checked ? Math.max(0, parseInt($('p-rate').value) || 0) : 0, buyerFields: fieldList(val('p-fields')).join(', ') };
+    ongkirRate: $('p-ship').checked ? Math.max(0, parseInt($('p-rate').value) || 0) : 0, buyerFields: fieldList(buyerData).join(', ') };
   if (!loaded.products) return notify('⚠ Daftar produk masih dimuat, tunggu sebentar.');
   if (!name) return notify('⚠ Nama produk wajib diisi.');
   if (price <= 0) return notify('⚠ Harga wajib diisi.');
   if (stockQty < 0) return notify('⚠ Stok tidak boleh minus.');
-  if (SECRET_WORDS.test(val('p-fields'))) return notify('⚠ Jangan meminta password, PIN, atau OTP dari pembeli.', 7000);
+  if ($('p-need-data').checked && !fieldList(buyerData).length) return notify('⚠ Isi nama datanya, atau matikan "Data wajib tambahan".');
+  if (SECRET_WORDS.test(buyerData)) return notify('⚠ Jangan meminta password, PIN, atau OTP dari pembeli.', 7000);
   if (photosLoading) return notify('⚠ Foto masih dimuat, tunggu sebentar.');
   await attempt(async () => {
     let pid = id;
@@ -1361,6 +1364,7 @@ async function editProduct(id) {
   $('p-condition').value = p.condition || '';
   $('p-ship').checked = !p.noShip;
   $('p-rate').value = p.ongkirRate || ''; $('p-fields').value = p.buyerFields || '';
+  $('p-need-data').checked = !!p.buyerFields; $('fields-box').hidden = !p.buyerFields;
   $('rate-box').hidden = !!p.noShip;
   showPreview('img-preview', p.img);
   photosLoading = true;
@@ -1379,6 +1383,7 @@ function cancelEdit() {
   $('p-stock-qty').value = '0';
   $('p-ship').checked = true;
   $('p-rate').value = ''; $('p-fields').value = '';
+  $('p-need-data').checked = false; $('fields-box').hidden = true;
   $('rate-box').hidden = false;
   extraPhotos = []; photosLoading = false;
   renderExtraPhotos();
@@ -1614,7 +1619,7 @@ const ACTIONS = {
   'edit-product': editProduct, 'delete-product': deleteProduct,
   answer: openAnswerModal, publish: togglePublish, 'delete-question': deleteQuestion,
   'remove-row': (_, el) => el.closest('.edit-row').remove(),
-  'add-row': addRow, 'clear-image': clearImage, goto: page => showPage(page)
+  'add-row': list => addRow(list), 'clear-image': clearImage, goto: page => showPage(page)
 };
 const BUSY = {
   'save-address': 'Menyimpan...', 'buyer-done': 'Mengirim...', approve: 'Memproses...', ship: 'Memproses...',
@@ -1637,6 +1642,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'p-extra-input') pickExtraPhotos(e.target);
   if (e.target.id === 'filter-category') renderProducts();
   if (e.target.id === 'p-ship') $('rate-box').hidden = !e.target.checked;
+  if (e.target.id === 'p-need-data') $('fields-box').hidden = !e.target.checked;
   if (e.target.dataset.stock) attempt(() => updateDoc(doc(db, 'products', e.target.dataset.stock),
     { stockQty: Math.max(0, parseInt(e.target.value) || 0) }), 'Stok diperbarui.');
 });
