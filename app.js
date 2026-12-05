@@ -706,7 +706,8 @@ function renderDetail(force) {
   $('detail-rating').textContent = rt ? `${stars(rt.avg)} ${rt.avg.toFixed(1)} dari ${rt.count} ulasan` : loaded.reviews ? 'Belum ada ulasan' : '';
   $('detail-specs').innerHTML = [['Kode', p.code], ['Merek', p.brand], ['Kategori', p.category], ['Kondisi', p.condition],
     ['Stok', stock > 0 ? stock : 'Habis'],
-    ['Pengiriman', p.noShip ? 'Tanpa pengiriman' : 'Diantar (area Lawang)']].filter(x => x[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+    ['Pengiriman', p.noShip ? 'Tanpa pengiriman' : 'Diantar (area Lawang)'],
+    ['Ongkir', p.noShip ? '' : rateOf(p) ? `Gratis sampai ${FREE_KM} km, selebihnya ${formatRp(rateOf(p))} per km` : 'Gratis']].filter(x => x[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
   $('detail-desc').textContent = p.desc || 'Belum ada deskripsi.';
   $('detail-buy').hidden = stock <= 0;
   $('detail-qty').max = stock;
@@ -850,14 +851,14 @@ function renderSummary() {
   syncOrderForm(items);
 }
 function summaryEnd(items) {
-  const ship = needsShip(items), { km, ongkir } = shipping(ship, point);
+  const ship = needsShip(items), rate = orderRate(items), { km, ongkir } = shipping(ship, point, rate);
+  const unknown = ship && rate > 0 && (!point || !storeSpot());
   let row = '';
   if (ship) {
-    const text = !loaded.settings ? 'memuat...' : !storeSpot() ? 'belum bisa dihitung'
+    const text = !rate ? 'GRATIS' : !loaded.settings ? 'memuat...' : !storeSpot() ? 'belum bisa dihitung'
       : !point ? 'tandai titik di peta' : ongkir ? formatRp(ongkir) : 'GRATIS';
     row = `<div class="pesanan-item-row"><span>Ongkir${km ? ` (±${kmText(km)})` : ''}</span><span>${text}</span></div>`;
   }
-  const unknown = ship && (!point || !storeSpot());
   return row + `<div class="pesanan-total-row"><span>TOTAL${unknown ? ' <small>(belum termasuk ongkir)</small>' : ''}</span><span class="pesanan-total-price">${formatRp(cartTotal(items) + ongkir)}</span></div>`;
 }
 // Barang tanpa pengiriman: kolom alamat dan peta disembunyikan
@@ -865,18 +866,21 @@ function syncOrderForm(items) {
   const ship = needsShip(items), box = $('ship-fields');
   const shown = box.hidden && ship;
   box.hidden = !ship;
-  $('order-note').placeholder = ship ? 'Opsional'
-    : 'Tulis data yang dibutuhkan penjual (mis. username atau ID). Jangan pernah menulis password atau kode OTP.';
+  $('order-note').placeholder = ship ? 'Opsional' : 'Opsional. Jangan pernah menulis password atau kode OTP.';
+  renderBuyerFields(items);
   if (shown && map) setTimeout(() => map.invalidateSize(), 50);
 }
 
 // ── ONGKIR ───────────────────────────────
-// Gratis sampai 2 km. Lewat 2 km: Rp2.500 untuk setiap km berikutnya yang sudah terlewati sebagian.
-const FREE_KM = 2, FEE_PER_KM = 2500;
+// Gratis sampai 2 km. Lewat 2 km: tarif barang dikali setiap km berikutnya yang sudah terlewati sebagian.
+// Tarif diisi admin per barang (kosong = gratis). Satu pesanan memakai tarif tertinggi.
+const FREE_KM = 2;
+const rateOf = p => p && !p.noShip ? Math.max(0, parseInt(p.ongkirRate) || 0) : 0;
+const orderRate = items => Math.max(0, ...(items || []).map(i => rateOf(product(i?.productId))));
 const needsShip = items => !items.length || items.some(i => !product(i.productId)?.noShip);
-const shipFee = km => {
+const shipFee = (km, rate) => {
   const tenths = Math.round(km * 10);
-  return tenths <= FREE_KM * 10 ? 0 : Math.ceil((tenths - FREE_KM * 10) / 10) * FEE_PER_KM;
+  return tenths <= FREE_KM * 10 ? 0 : Math.ceil((tenths - FREE_KM * 10) / 10) * rate;
 };
 // jarak garis lurus (haversine)
 function distanceKm(a, b) {
@@ -887,17 +891,37 @@ function distanceKm(a, b) {
 }
 const storeSpot = () => Number.isFinite(SETTINGS.storeLat) && Number.isFinite(SETTINGS.storeLng)
   ? { lat: SETTINGS.storeLat, lng: SETTINGS.storeLng } : null;
-function shipping(ship, to) {
+function shipping(ship, to, rate) {
   const from = storeSpot();
   if (!ship || !from || !Number.isFinite(to?.lat) || !Number.isFinite(to?.lng)) return { km: 0, ongkir: 0 };
   // minimal 0,1 km, supaya 0 selalu berarti "belum dihitung"
   const km = Math.max(1, Math.round(distanceKm(from, to) * 10)) / 10;
-  return { km, ongkir: shipFee(km) };
+  return { km, ongkir: shipFee(km, rate) };
 }
 const kmText = km => Number(km).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' km';
 // baris ongkir pada kartu pesanan (pesanan lama tidak punya data ongkir)
 const ongkirRow = o => o.ship === false || o.ongkir === undefined ? ''
-  : `<div class="pesanan-item-row"><span>Ongkir${o.km ? ` (±${kmText(o.km)})` : ''}</span><span>${o.ongkir ? formatRp(o.ongkir) : o.km ? 'GRATIS' : 'belum dihitung'}</span></div>`;
+  : `<div class="pesanan-item-row"><span>Ongkir${o.km ? ` (±${kmText(o.km)})` : ''}</span><span>${o.ongkir ? formatRp(o.ongkir) : o.km || !orderRate(o.items) ? 'GRATIS' : 'belum dihitung'}</span></div>`;
+
+// ── DATA WAJIB DARI PEMBELI ──────────────
+// mis. "User ID, Zone ID" yang diisi admin pada produk
+const SECRET_WORDS = /password|passwd|sandi|\botp\b|\bpin\b|cvv/i;
+const fieldList = text => [...new Set(String(text || '').split(',').map(t => t.trim().slice(0, 30)).filter(Boolean))].slice(0, 5);
+const buyerLabels = items => [...new Set((items || []).flatMap(i => fieldList(product(i.productId)?.buyerFields)))]
+  .filter(label => !SECRET_WORDS.test(label));
+const buyerInputs = () => [...$('buyer-fields').querySelectorAll('input')];
+let shownFields = '';
+function renderBuyerFields(items) {
+  const labels = buyerLabels(items), isMail = l => /e-?mail/i.test(l);
+  const key = JSON.stringify([labels, currentUser?.uid]);
+  if (key === shownFields) return;
+  shownFields = key;
+  const typed = Object.fromEntries(buyerInputs().map(i => [i.dataset.label, i.value]));
+  $('buyer-fields').innerHTML = labels.map(l => `<div class="form-group"><label class="form-label">${esc(l.toUpperCase())} <span>*</span></label>
+    <input type="${isMail(l) ? 'email' : 'text'}" class="form-input" maxlength="60" data-label="${esc(l)}"
+      value="${esc(typed[l] || (isMail(l) ? currentUser?.email || '' : ''))}"/></div>`).join('')
+    + (labels.length ? '<p class="note field-note">Periksa lagi sebelum mengirim. Penjual tidak pernah meminta password atau kode OTP.</p>' : '');
+}
 
 function addToCart(id) {
   const p = product(id);
@@ -981,12 +1005,18 @@ async function submitOrder() {
     if (!point) return notify('⚠ Tandai titik rumah di peta.');
     if (!loaded.settings) return notify('⚠ Ongkir masih dimuat, tunggu sebentar.');
   }
-  const { km, ongkir } = shipping(ship, point);
+  const { km, ongkir } = shipping(ship, point, orderRate(items));
+  renderBuyerFields(items);
+  const filled = buyerInputs().map(i => [i.dataset.label, i.value.trim()]);
+  const empty = filled.find(([, v]) => !v);
+  if (empty) return notify(`⚠ ${empty[0]} wajib diisi.`);
+  const note = [...filled.map(([label, v]) => `${label}: ${v}`), val('order-note')].filter(Boolean).join('\n');
+  if (note.length > 500) return notify('⚠ Catatan terlalu panjang, persingkat sedikit.');
   await attempt(async () => {
     await addDoc(collection(db, 'orders'), {
       uid: currentUser.uid, email: currentUser.email, userName: userProfile?.displayName || 'User',
       wa, address: ship ? [address, val('order-rtrw'), val('order-patokan'), AREA].filter(Boolean).join(', ') : '',
-      note: val('order-note'), lat: ship ? point.lat : null, lng: ship ? point.lng : null,
+      note, lat: ship ? point.lat : null, lng: ship ? point.lng : null,
       ship, km, ongkir,
       items: items.map(({ stock, ...i }) => i), total: cartTotal(items) + ongkir, status: 'baru',
       time: serverTimestamp(), ...buyerStamp(),
@@ -995,6 +1025,7 @@ async function submitOrder() {
     if (buyNow) buyNow = null; // keranjang tidak diubah oleh "Beli Sekarang"
     else { cart = {}; saveCart(); }
     ['order-wa', 'order-address', 'order-rtrw', 'order-patokan', 'order-note'].forEach(id => { $(id).value = ''; });
+    $('buyer-fields').innerHTML = ''; shownFields = '';
     marker?.remove(); marker = null; point = null;
     $('map-status').textContent = 'Belum ada titik.';
     renderSummary();
@@ -1027,7 +1058,7 @@ function renderMyOrders() {
         ${ongkirRow(o)}
         <div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(o.total)}</span></div>
       </div>
-      <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div><div>WA: ${esc(o.wa)}</div>${o.note ? `<div>Catatan: ${esc(o.note)}</div>` : ''}<div>${mapLink(o)}</div></div>
+      <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div><div>WA: ${esc(o.wa)}</div>${o.note ? `<div class="pre">Catatan: ${esc(o.note)}</div>` : ''}<div>${mapLink(o)}</div></div>
       ${o.status === 'baru' && !o.cancelRequest ? (expired(o)
         ? '<div class="pay-box expired"><strong>Batas waktu bayar sudah lewat</strong><p class="note">Jangan membayar lagi. Jika sudah membayar, hubungi kontak resmi di beranda.</p></div>'
         : `<div class="pay-box"><strong>Pembayaran QRIS — ${formatRp(o.total)}</strong>
@@ -1172,9 +1203,11 @@ function orderWarnings(o) {
   if (o.ship === false) {
     if (items.some(i => product(i?.productId) && !product(i.productId).noShip)) list.push('Ada barang yang seharusnya dikirim, tetapi pesanan tanpa alamat');
   } else if (o.ongkir !== undefined) {
-    if (!storeSpot()) list.push('Titik toko belum diatur, ongkir belum dihitung');
+    if (!orderRate(items)) {
+      if (o.ongkir) list.push(`Ongkir tidak sesuai: tercatat ${formatRp(o.ongkir)}, seharusnya gratis`);
+    } else if (!storeSpot()) list.push('Titik toko belum diatur, ongkir belum dihitung');
     else {
-      const { ongkir } = shipping(true, o);
+      const { ongkir } = shipping(true, o, orderRate(items));
       if (ongkir !== o.ongkir) list.push(`Ongkir tidak sesuai: tercatat ${formatRp(o.ongkir)}, hitungan sekarang ${formatRp(ongkir)}`);
     }
   }
@@ -1183,7 +1216,7 @@ function orderWarnings(o) {
 
 function renderAdminOrders() {
   if (!isAdmin) return;
-  const noStore = loaded.settings && !storeSpot()
+  const noStore = loaded.settings && !storeSpot() && allProducts.some(rateOf)
     ? '<div class="info-box">Titik toko belum diatur, jadi ongkir belum dihitung. Atur di tab <b>Pengaturan</b>.</div>' : '';
   $('orders-list').innerHTML = noStore + (adminOrders.length ? adminOrders.map(o => {
     const open = ACTIVE.includes(o.status);
@@ -1195,7 +1228,7 @@ function renderAdminOrders() {
         ${ongkirRow(o)}
         <div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(o.total)}</span></div>
       </div>
-      <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div>${o.note ? `<div>Catatan: ${esc(o.note)}</div>` : ''}
+      <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div>${o.note ? `<div class="pre">Catatan: ${esc(o.note)}</div>` : ''}
         <div>${showWa ? `<a class="link-wa" target="_blank" rel="noopener" href="${waLink(o.wa)}">WhatsApp ${esc(o.wa)}</a>` : 'Nomor pembeli tampil setelah disetujui'}</div>
         <div>${mapLink(o)}</div></div>
       ${o.cancelRequest && open ? `<div class="flag-warn">Minta batal: "${esc(o.cancelReason || '')}"</div>` : ''}
@@ -1260,7 +1293,7 @@ const deleteOrder = id => confirm('Hapus pesanan ini?') && attempt(() => deleteD
 function renderAdminProducts() {
   if (!isAdmin) return;
   $('products-tbody').innerHTML = allProducts.length ? allProducts.map(p => `
-    <tr><td class="td-mono">${esc(p.code)}</td><td>${esc(p.name)}${p.noShip ? '<small class="qa-author">tanpa pengiriman</small>' : ''}</td><td class="td-price">${formatRp(p.price)}</td>
+    <tr><td class="td-mono">${esc(p.code)}</td><td>${esc(p.name)}<small class="qa-author">${p.noShip ? 'tanpa pengiriman' : rateOf(p) ? `ongkir ${formatRp(rateOf(p))}/km` : 'ongkir gratis'}</small></td><td class="td-price">${formatRp(p.price)}</td>
       <td><input type="number" min="0" value="${Number(p.stockQty) || 0}" class="stock-input" data-stock="${esc(p.id)}"/></td>
       <td><div class="action-btns">${button('edit-product', p.id, 'Edit')}${button('delete-product', p.id, 'Hapus', 'btn-cancel-order')}</div></td></tr>`).join('')
     : '<tr><td colspan="5" class="table-empty">Belum ada produk</td></tr>';
@@ -1277,11 +1310,13 @@ async function saveProduct() {
   const id = $('edit-product-id').value;
   const name = val('p-name'), price = parseInt($('p-price').value) || 0;
   const stockQty = parseInt($('p-stock-qty').value) || 0, desc = val('p-desc'), img = $('p-img-data').value;
-  const info = { brand: val('p-brand'), category: val('p-category'), condition: $('p-condition').value, noShip: !$('p-ship').checked };
+  const info = { brand: val('p-brand'), category: val('p-category'), condition: $('p-condition').value, noShip: !$('p-ship').checked,
+    ongkirRate: $('p-ship').checked ? Math.max(0, parseInt($('p-rate').value) || 0) : 0, buyerFields: fieldList(val('p-fields')).join(', ') };
   if (!loaded.products) return notify('⚠ Daftar produk masih dimuat, tunggu sebentar.');
   if (!name) return notify('⚠ Nama produk wajib diisi.');
   if (price <= 0) return notify('⚠ Harga wajib diisi.');
   if (stockQty < 0) return notify('⚠ Stok tidak boleh minus.');
+  if (SECRET_WORDS.test(val('p-fields'))) return notify('⚠ Jangan meminta password, PIN, atau OTP dari pembeli.', 7000);
   if (photosLoading) return notify('⚠ Foto masih dimuat, tunggu sebentar.');
   await attempt(async () => {
     let pid = id;
@@ -1325,6 +1360,8 @@ async function editProduct(id) {
   $('p-brand').value = p.brand || ''; $('p-category').value = p.category || '';
   $('p-condition').value = p.condition || '';
   $('p-ship').checked = !p.noShip;
+  $('p-rate').value = p.ongkirRate || ''; $('p-fields').value = p.buyerFields || '';
+  $('rate-box').hidden = !!p.noShip;
   showPreview('img-preview', p.img);
   photosLoading = true;
   try {
@@ -1341,6 +1378,8 @@ function cancelEdit() {
     .forEach(id => { $(id).value = ''; });
   $('p-stock-qty').value = '0';
   $('p-ship').checked = true;
+  $('p-rate').value = ''; $('p-fields').value = '';
+  $('rate-box').hidden = false;
   extraPhotos = []; photosLoading = false;
   renderExtraPhotos();
   showPreview('img-preview', '');
@@ -1597,6 +1636,7 @@ document.addEventListener('change', e => {
   if (e.target.dataset.image) pickImage(e.target);
   if (e.target.id === 'p-extra-input') pickExtraPhotos(e.target);
   if (e.target.id === 'filter-category') renderProducts();
+  if (e.target.id === 'p-ship') $('rate-box').hidden = !e.target.checked;
   if (e.target.dataset.stock) attempt(() => updateDoc(doc(db, 'products', e.target.dataset.stock),
     { stockQty: Math.max(0, parseInt(e.target.value) || 0) }), 'Stok diperbarui.');
 });
