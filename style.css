@@ -329,3 +329,5 @@ button:disabled { opacity:.65; cursor:wait; }
 .check-row { display:flex; align-items:center; gap:.6rem; font-weight:600; font-size:.9rem; cursor:pointer; }
 .check-row input { width:18px; height:18px; accent-color:var(--accent); }
 .field-note { margin:-.5rem 0 1.25rem; font-size:.8rem; }
+.mail-note { font-size:.85rem; overflow-wrap:anywhere; }
+.info-box.mail-note + div { display:flex; justify-content:flex-start; margin-bottom:0; }
