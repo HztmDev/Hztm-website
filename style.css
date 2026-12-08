@@ -331,3 +331,35 @@ button:disabled { opacity:.65; cursor:wait; }
 .field-note { margin:-.5rem 0 1.25rem; font-size:.8rem; }
 .mail-note { font-size:.85rem; overflow-wrap:anywhere; }
 .info-box.mail-note + div { display:flex; justify-content:flex-start; margin-bottom:0; }
+
+.desc-head { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-top:1rem; }
+.desc-head h3 { margin:0; }
+
+.joined { display:flex; flex-direction:column; }
+.joined .form-input { margin:0 !important; }
+.joined > .form-input { border-radius:var(--radius) var(--radius) 0 0; }
+.joined-row { display:flex; margin-top:-1px; }
+.joined-row .form-input { flex:1 1 0; min-width:0; width:auto; border-radius:0; }
+.joined-row .form-input:first-child { border-radius:0 0 0 var(--radius); }
+.joined-row .form-input:last-child { margin-left:-1px !important; border-radius:0 0 var(--radius) 0; }
+.joined .form-input:focus { position:relative; z-index:1; }
+.info-box.mail-note { padding:.6rem .85rem; margin-bottom:1rem; font-size:.8rem; color:var(--dim); border-left-width:2px; }
+.pesanan-next { margin:.5rem 0; font-size:.9rem; font-weight:600; }
+.pesanan-more { margin-top:.75rem; }
+.pesanan-more > summary { cursor:pointer; color:var(--dim); font-size:.85rem; padding:.25rem 0; }
+.pesanan-more[open] > summary { margin-bottom:.5rem; }
+
+/* hint (?) , catatan lipat, kotak email di atas */
+.hint-btn { margin-left:.4rem; width:1.15rem; height:1.15rem; padding:0; border-radius:50%; border:1px solid var(--border); background:transparent; color:var(--dim); font-size:.7rem; line-height:1; cursor:pointer; vertical-align:middle; }
+.hint-text { display:block; margin-top:.35rem; font-size:.78rem; font-weight:400; letter-spacing:0; text-transform:none; color:var(--dim); }
+.hint-text[hidden] { display:none; }
+.note-fold { margin-bottom:1.25rem; }
+.note-fold > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; font-size:.8rem; font-weight:600; letter-spacing:.04em; color:var(--dim); padding:.5rem 0; }
+.note-fold > summary::-webkit-details-marker { display:none; }
+.note-fold > summary::after { content:'⌄'; transition:transform .15s; }
+.note-fold[open] > summary::after { transform:rotate(180deg); }
+.note-fold.filled > summary::before { content:'●'; color:var(--accent,#4cc9f0); font-size:.5rem; margin-right:.4rem; }
+.note-fold.filled > summary { justify-content:flex-start; }
+.note-fold.filled > summary::after { margin-left:auto; }
+.info-box.mail-note + div { display:block; margin-bottom:0; }
+#order-wa { margin-bottom:1rem; }

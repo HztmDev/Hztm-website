@@ -174,10 +174,13 @@ function init() {
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (el) runAction(el);
+    const hint = e.target.closest('[data-hint]');
+    if (hint) { e.preventDefault(); const t = hint.nextElementSibling; t.hidden = !t.hidden; }
     for (const [panel, opener] of [['user-dropdown', 'nav-user-area'], ['notif-panel', 'nav-bell']]) {
       if (!$(panel).contains(e.target) && !$(opener).contains(e.target)) $(panel).style.display = 'none';
     }
   });
+  $('order-note').addEventListener('input', markNote);
   document.querySelectorAll('.modal-overlay').forEach(o =>
     o.addEventListener('click', e => { if (e.target === o) closeModal(o.id); }));
 }
@@ -719,6 +722,16 @@ function detailQty() {
 function detailAddCart() {
   for (let i = detailQty(); i > 0; i--) if (!addToCart(detailId)) break;
 }
+// Tombol Bagikan: menu bagikan di HP, salin tautan di tempat lain
+async function shareProduct() {
+  const p = product(detailId); if (!p) return;
+  const url = `${location.origin}/barang?id=${encodeURIComponent(p.id)}`;
+  try {
+    if (navigator.share) { await navigator.share({ title: p.name, text: `${p.name} - ${formatRp(p.price)} di HZTM`, url }); return; }
+  } catch (e) { if (e?.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); notify('✓ Tautan produk disalin.'); }
+  catch { prompt('Salin tautan ini:', url); }
+}
 function buyNowDetail() {
   if (!currentUser) return openModal('modal-login');
   buyNow = { id: detailId, qty: detailQty() };
@@ -845,11 +858,17 @@ function renderCart() {
 }
 function renderSummary() {
   const items = orderItems();
-  $('order-summary').innerHTML = items.map(i =>
-    `<div class="pesanan-item-row"><span>${esc(i.name)} ×${i.qty}</span><span>${formatRp(i.price * i.qty)}</span></div>`).join('')
-    + summaryEnd(items);
+  $('order-items').innerHTML = items.map(i =>
+    `<div class="pesanan-item-row"><span>${esc(i.name)} ×${i.qty}</span><span>${formatRp(i.price * i.qty)}</span></div>`).join('');
+  $('order-summary').innerHTML = summaryEnd(items);
   syncOrderForm(items);
 }
+// Biaya layanan: Rp1–25 acak, dibuat sekali per pesanan. Membuat nominal tiap pesanan berbeda
+// supaya pembayaran bisa dicocokkan otomatis.
+const newFee = () => 1 + Math.floor(Math.random() * 25);
+let feeNow = newFee();
+const feeRow = fee => fee ? `<div class="pesanan-item-row"><span>Biaya layanan</span><span>${formatRp(fee)}</span></div>` : '';
+const markNote = () => $('note-fold').classList.toggle('filled', !!$('order-note').value.trim());
 function summaryEnd(items) {
   const ship = needsShip(items), rate = orderRate(items), { km, ongkir } = shipping(ship, point, rate);
   const unknown = ship && rate > 0 && (!point || !storeSpot());
@@ -859,7 +878,7 @@ function summaryEnd(items) {
       : !point ? 'tandai titik di peta' : ongkir ? formatRp(ongkir) : 'GRATIS';
     row = `<div class="pesanan-item-row"><span>Ongkir${km ? ` (±${kmText(km)})` : ''}</span><span>${text}</span></div>`;
   }
-  return row + `<div class="pesanan-total-row"><span>TOTAL${unknown ? ' <small>(belum termasuk ongkir)</small>' : ''}</span><span class="pesanan-total-price">${formatRp(cartTotal(items) + ongkir)}</span></div>`;
+  return row + feeRow(feeNow) + `<div class="pesanan-total-row"><span>TOTAL${unknown ? ' <small>(belum termasuk ongkir)</small>' : ''}</span><span class="pesanan-total-price">${formatRp(cartTotal(items) + ongkir + feeNow)}</span></div>`;
 }
 // Barang tanpa pengiriman: kolom alamat dan peta disembunyikan
 function syncOrderForm(items) {
@@ -1018,17 +1037,19 @@ async function submitOrder() {
       uid: currentUser.uid, email: currentUser.email, userName: userProfile?.displayName || 'User',
       wa, address: ship ? [address, val('order-rtrw'), val('order-patokan'), AREA].filter(Boolean).join(', ') : '',
       note, lat: ship ? point.lat : null, lng: ship ? point.lng : null,
-      ship, km, ongkir,
-      items: items.map(({ stock, ...i }) => i), total: cartTotal(items) + ongkir, status: 'baru',
+      ship, km, ongkir, fee: feeNow,
+      items: items.map(({ stock, ...i }) => i), total: cartTotal(items) + ongkir + feeNow, status: 'baru',
       time: serverTimestamp(), ...buyerStamp(),
       userDeleted: false, cancelRequest: false, userConfirmDone: false, stockDeducted: false
     });
     if (buyNow) buyNow = null; // keranjang tidak diubah oleh "Beli Sekarang"
     else { cart = {}; saveCart(); }
     ['order-wa', 'order-address', 'order-rtrw', 'order-patokan', 'order-note'].forEach(id => { $(id).value = ''; });
+    markNote();
     $('buyer-fields').innerHTML = ''; shownFields = '';
     marker?.remove(); marker = null; point = null;
     $('map-status').textContent = 'Belum ada titik.';
+    feeNow = newFee();
     renderSummary();
     showPage('pesanan', { replace: true });
     pingNotif();
@@ -1040,6 +1061,15 @@ async function submitOrder() {
 const payHours = () => Number(SETTINGS.payHours) || 48;
 const payDeadline = o => millis(o.time) + payHours() * 3600000;
 const expired = o => o.status === 'baru' && millis(o.time) > 0 && Date.now() > payDeadline(o);
+// Satu kalimat: apa yang sedang terjadi / apa yang perlu dilakukan pembeli
+function nextStep(o) {
+  if (o.status === 'baru') return o.cancelRequest ? 'Menunggu konfirmasi pembatalan dari admin.'
+    : expired(o) ? 'Batas waktu bayar sudah lewat.' : 'Silakan bayar lewat QRIS di bawah.';
+  if (o.status === 'dikonfirmasi') return o.ship === false ? 'Pembayaran diterima. Pesanan sedang diproses.' : 'Pembayaran diterima. Menunggu dikirim.';
+  if (o.status === 'dikirim') return 'Barang dalam pengiriman. Tekan "Pesanan Selesai" setelah diterima.';
+  if (o.status === 'selesai') return 'Pesanan selesai. Terima kasih!';
+  return o.status === 'dibatalkan' ? 'Pesanan dibatalkan.' : '';
+}
 function renderMyOrders() {
   const box = $('pesanan-list');
   if (!myOrders.length) {
@@ -1047,26 +1077,31 @@ function renderMyOrders() {
     return;
   }
   // simpan teks alamat yang sedang diketik
-  const typing = {};
+  const typing = {}, opened = new Set([...box.querySelectorAll('details[open][data-oid]')].map(d => d.dataset.oid));
   box.querySelectorAll('input[id^="edit-addr-"]').forEach(i => { if (i.value !== i.defaultValue) typing[i.id] = i.value; });
   box.innerHTML = myOrders.map(o => {
     const canEdit = o.ship !== false && o.status === 'baru' && Date.now() - millis(o.time) < 3600000;
     const approved = ['dikonfirmasi', 'dikirim'].includes(o.status);
     return `<div class="pesanan-card">
       <div class="pesanan-header"><div><div class="pesanan-time">${dateStr(o.time)}</div><div class="pesanan-id">${code(o.id)}</div></div>${badge(o.status)}</div>
+      <div class="pesanan-next">${nextStep(o)}</div>
       <div class="pesanan-items">
-        ${(o.items || []).map(i => `<div class="pesanan-item-row"><span>${esc(i?.name)} ×${Number(i?.qty) || 0}</span><span>${formatRp(i?.price * i?.qty)}</span></div>`).join('')}
-        ${ongkirRow(o)}
         <div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(o.total)}</span></div>
       </div>
-      <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div><div>WA: ${esc(o.wa)}</div>${o.note ? `<div class="pre">Catatan: ${esc(o.note)}</div>` : ''}<div>${mapLink(o)}</div></div>
       ${o.status === 'baru' && !o.cancelRequest ? (expired(o)
         ? '<div class="pay-box expired"><strong>Batas waktu bayar sudah lewat</strong><p class="note">Jangan membayar lagi. Jika sudah membayar, hubungi kontak resmi di beranda.</p></div>'
         : `<div class="pay-box"><strong>Pembayaran QRIS — ${formatRp(o.total)}</strong>
         <p class="note">Bayar sesuai total sebelum <b>${new Date(payDeadline(o)).toLocaleString('id-ID')}</b>.</p>${qrisHtml(o)}</div>`) : ''}
-      ${canEdit ? `<div class="pesanan-edit-addr"><label class="form-label">Edit Alamat (dalam 1 jam)</label>
+      <details class="pesanan-more" data-oid="${esc(o.id)}"${opened.has(o.id) ? ' open' : ''}><summary>Detail pesanan</summary>
+        <div class="pesanan-items">
+          ${(o.items || []).map(i => `<div class="pesanan-item-row"><span>${esc(i?.name)} ×${Number(i?.qty) || 0}</span><span>${formatRp(i?.price * i?.qty)}</span></div>`).join('')}
+          ${ongkirRow(o)}${feeRow(o.fee)}
+        </div>
+        <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div><div>WA: ${esc(o.wa)}</div>${o.note ? `<div class="pre">Catatan: ${esc(o.note)}</div>` : ''}<div>${mapLink(o)}</div></div>
+        ${canEdit ? `<div class="pesanan-edit-addr"><label class="form-label">Edit Alamat (dalam 1 jam)</label>
         <input type="text" class="form-input" maxlength="300" id="edit-addr-${esc(o.id)}" value="${esc(String(o.address).replace(', ' + AREA, ''))}"/>
         ${button('save-address', o.id, 'Simpan Alamat')}</div>` : ''}
+      </details>
       ${approved && o.adminWa ? `<div class="pesanan-admin-contact"><div class="contact-label">HUBUNGI ADMIN</div>
         <a class="contact-wa" target="_blank" rel="noopener" href="${waLink(o.adminWa)}">WhatsApp ${esc(o.adminWa)}</a></div>` : ''}
       ${o.cancelRequest && o.status === 'baru' ? `<div class="pesanan-info-warn">Pembatalan menunggu konfirmasi admin</div>` : ''}
@@ -1200,7 +1235,8 @@ function orderWarnings(o) {
     if (!p || p.price !== i.price || !Number.isInteger(i.qty) || i.qty < 1) same = false;
     else sum += p.price * i.qty;
   }
-  if (!same || sum + (Number(o.ongkir) || 0) !== o.total) list.push('Harga/total tidak sama dengan data produk');
+  if (o.fee !== undefined && !(Number.isInteger(o.fee) && o.fee >= 1 && o.fee <= 25)) list.push('Biaya layanan di luar 1–25');
+  if (!same || sum + (Number(o.ongkir) || 0) + (Number(o.fee) || 0) !== o.total) list.push('Harga/total tidak sama dengan data produk');
   if (o.ship === false) {
     if (items.some(i => product(i?.productId) && !product(i.productId).noShip)) list.push('Ada barang yang seharusnya dikirim, tetapi pesanan tanpa alamat');
   } else if (o.ongkir !== undefined) {
@@ -1226,13 +1262,14 @@ function renderAdminOrders() {
       <div class="pesanan-header"><div><div class="pesanan-time">${dateStr(o.time)}</div><div class="pesanan-id">${code(o.id)} · ${esc(o.userName || '?')}</div></div>${badge(o.status)}</div>
       <div class="pesanan-items">
         ${(o.items || []).map(i => `<div>${esc(i?.code)} ${esc(i?.name)} ×${Number(i?.qty) || 0}</div>`).join('')}
-        ${ongkirRow(o)}
+        ${ongkirRow(o)}${feeRow(o.fee)}
         <div class="pesanan-total-row"><span>TOTAL</span><span class="pesanan-total-price">${formatRp(o.total)}</span></div>
       </div>
       <div class="pesanan-detail"><div>${o.ship === false ? 'Tanpa pengiriman' : esc(o.address)}</div>${o.note ? `<div class="pre">Catatan: ${esc(o.note)}</div>` : ''}
         <div>${showWa ? `<a class="link-wa" target="_blank" rel="noopener" href="${waLink(o.wa)}">WhatsApp ${esc(o.wa)}</a>` : 'Nomor pembeli tampil setelah disetujui'}</div>
         <div>${mapLink(o)}</div></div>
       ${o.cancelRequest && open ? `<div class="flag-warn">Minta batal: "${esc(o.cancelReason || '')}"</div>` : ''}
+      ${o.autoPaid ? `<div class="flag-ok">✓ Pembayaran terdeteksi otomatis (${formatRp(o.autoPaid)})</div>` : ''}
       ${o.userConfirmDone && o.status === 'dikirim' ? '<div class="flag-ok">Pembeli mengonfirmasi selesai</div>' : ''}
       ${o.userDeleted ? '<div class="flag-err">Akun dihapus</div>' : ''}
       ${expired(o) ? `<div class="flag-warn">Lewat batas bayar ${payHours()} jam. Cek mutasi DANA Bisnis sebelum membatalkan.</div>` : ''}
@@ -1516,6 +1553,7 @@ async function fillAdminForms() {
   $('bg-url').value = main.bgUrl || '';
   $('notif-url').value = main.notifUrl || '';
   $('pay-hours').value = Number(main.payHours) || 48;
+  $('auto-pay').checked = main.autoPay !== false;
   $('qris-link').value = qris.link || '';
   $('qris-img').value = qris.img || '';
   showPreview('qris-preview', qris.img);
@@ -1565,6 +1603,11 @@ async function savePayHours() {
 }
 const saveBgUrl = () => attempt(() => setDoc(doc(db, 'settings', 'main'), { bgUrl: val('bg-url') }, { merge: true }), 'Background diperbarui.');
 const formsNotReady = () => notify('⚠ Formulir masih dimuat, tunggu sebentar.');
+async function saveAutoPay() {
+  if (!adminFormsReady) return formsNotReady();
+  const autoPay = $('auto-pay').checked;
+  await attempt(() => setDoc(doc(db, 'settings', 'main'), { autoPay }, { merge: true }), autoPay ? 'Persetujuan otomatis dinyalakan.' : 'Persetujuan otomatis dimatikan.');
+}
 async function saveNotifUrl() {
   const notifUrl = val('notif-url');
   if (!adminFormsReady) return formsNotReady();
@@ -1650,7 +1693,7 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => { if (e.target.id === 'search-product') renderProducts(); });
 
 Object.assign(window, {
-  detailAddCart, buyNowDetail,
+  detailAddCart, buyNowDetail, shareProduct,
   checkoutCart: () => { buyNow = null; showPage('order'); },
   backFromOrder: () => (history.state?.n ? history.back() : showPage(buyNow ? 'detail' : 'keranjang')),
   showPage, openModal, closeModal, confirmDeleteAccount,
@@ -1664,7 +1707,7 @@ Object.assign(window, {
   ...Object.fromEntries(Object.entries({ submitOrder, submitQuestion, submitReview, submitAnswer, submitCancelRequest, submitPost })
     .map(([name, fn]) => [name, withBusy(fn, 'Mengirim...')])),
   ...Object.fromEntries(Object.entries({ saveDisplayName, saveProduct, saveHome, changePassword, saveAdminContact,
-    saveNotifUrl, savePayHours, saveBgUrl, saveQris, saveDonate, saveStorePoint })
+    saveNotifUrl, saveAutoPay, savePayHours, saveBgUrl, saveQris, saveDonate, saveStorePoint })
     .map(([name, fn]) => [name, withBusy(fn, 'Menyimpan...')]))
 });
 init();
