@@ -865,7 +865,7 @@ function renderSummary() {
 }
 // Biaya layanan: Rp1–25 acak, dibuat sekali per pesanan. Membuat nominal tiap pesanan berbeda
 // supaya pembayaran bisa dicocokkan otomatis.
-const newFee = () => 1 + Math.floor(Math.random() * 25);
+const newFee = () => 10 + Math.floor(Math.random() * 41);
 let feeNow = newFee();
 const feeRow = fee => fee ? `<div class="pesanan-item-row"><span>Biaya layanan</span><span>${formatRp(fee)}</span></div>` : '';
 const markNote = () => $('note-fold').classList.toggle('filled', !!$('order-note').value.trim());
@@ -1235,7 +1235,7 @@ function orderWarnings(o) {
     if (!p || p.price !== i.price || !Number.isInteger(i.qty) || i.qty < 1) same = false;
     else sum += p.price * i.qty;
   }
-  if (o.fee !== undefined && !(Number.isInteger(o.fee) && o.fee >= 1 && o.fee <= 25)) list.push('Biaya layanan di luar 1–25');
+  if (o.fee !== undefined && !(Number.isInteger(o.fee) && o.fee >= 10 && o.fee <= 50)) list.push('Biaya layanan di luar 10–50');
   if (!same || sum + (Number(o.ongkir) || 0) + (Number(o.fee) || 0) !== o.total) list.push('Harga/total tidak sama dengan data produk');
   if (o.ship === false) {
     if (items.some(i => product(i?.productId) && !product(i.productId).noShip)) list.push('Ada barang yang seharusnya dikirim, tetapi pesanan tanpa alamat');
