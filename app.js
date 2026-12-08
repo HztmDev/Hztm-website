@@ -175,7 +175,7 @@ function init() {
     const el = e.target.closest('[data-act]');
     if (el) runAction(el);
     const hint = e.target.closest('[data-hint]');
-    if (hint) { e.preventDefault(); const t = hint.nextElementSibling; t.hidden = !t.hidden; }
+    if (hint) { e.preventDefault(); const t = hint.closest('.form-group').querySelector('.hint-text'); t.hidden = !t.hidden; }
     for (const [panel, opener] of [['user-dropdown', 'nav-user-area'], ['notif-panel', 'nav-bell']]) {
       if (!$(panel).contains(e.target) && !$(opener).contains(e.target)) $(panel).style.display = 'none';
     }
